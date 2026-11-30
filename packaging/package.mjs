@@ -106,16 +106,13 @@ console.log(JSON.stringify({
 // ── 组装白名单 ────────────────────────────────────────────────────────
 const common = [
   'README.md',
+  'LICENSE',
+  'SPONSORS.md',
   'install.sh',
   'install.ps1',
   'BUILD-INFO.txt',
 ];
-const docs = [
-  'docs/INSTALL-3-PLATFORMS.md',
-  'docs/USAGE-3-PLATFORMS.md',
-  'docs/SERVER-RELAY.md',
-  '说明.md', // 中文使用手册（安装/配置/管理/FAQ）
-];
+const docs = ['说明.md'];
 const byPlatform = {
   'win-x64': ['FWArmy.exe', 'start.bat', 'stop.bat', 'fwarmy-headless.bat', 'fwarmy-console.bat', 'fwarmy-tray.ps1', 'set-folder-icon.bat', 'help.html'],
   'macos-x64': ['FWArmy', 'FWArmy.command', 'start.sh', 'stop.sh', 'fwarmy-headless.sh', 'fwarmy-console.sh'],
@@ -157,7 +154,8 @@ if (fs.existsSync(ico)) fs.copyFileSync(ico, path.join(stage, 'assets', 'fwarmy.
 // README/说明.md 引用的界面截图（英文/中文）
 for (const shot of ['readme-admin.png', 'readme-admin-zh.png', 'readme-ports-en.png', 'readme-ports-zh.png']) {
   const sp = path.join(DIST, 'assets', shot);
-  if (fs.existsSync(sp)) fs.copyFileSync(sp, path.join(stage, 'assets', shot));
+  if (!fs.existsSync(sp)) { console.error('缺少 README 截图：', sp); process.exit(1); }
+  fs.copyFileSync(sp, path.join(stage, 'assets', shot));
 }
 
 // 从最终二进制重新写一份准确的 BUILD-INFO（staging 内；数值与二进制一致）

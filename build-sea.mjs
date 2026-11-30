@@ -109,7 +109,7 @@ if (process.platform === 'win32') {
       console.log('图标注入完成（assets/fwarmy.ico，' + iconFile.icons.length + ' 个尺寸）');
     }
   } catch (e) {
-    console.log('警告：图标注入跳过（' + String((e && e.message) || e).slice(0, 120) + '）——npm i resedit 后自动启用');
+    throw new Error('Windows 图标注入失败（必须安装 resedit）：' + String((e && e.message) || e).slice(0, 160));
   }
   // R143：PE Subsystem 改为 GUI(2)——sea-config 的 windowsSubsystem 不生效、postject@1.0.0-alpha.6 不支持参数，直接改字节（0.6.7 起产物一直是 Console，双击弹控制台）
   try {
@@ -121,13 +121,13 @@ if (process.platform === 'win32') {
     fs.writeFileSync(outExe, buf);
     console.log(`PE 子系统改为 GUI（${before} → 2）`);
   } catch (e) {
-    console.log('警告：PE 子系统修改失败（' + String((e && e.message) || e).slice(0, 120) + '）');
+    throw new Error('PE 子系统修改失败（必须为 GUI）：' + String((e && e.message) || e).slice(0, 160));
   }
 }
 
 console.log('[4/5] 组装便携目录（启动脚本/说明/文档）');
-const common = ['admin.html', 'README.md', 'install.ps1', 'install.sh', 'FWArmy.command', 'FWArmy.desktop', 'help.html'];
-const docsList = ['docs/INSTALL-3-PLATFORMS.md', 'docs/USAGE-3-PLATFORMS.md', 'docs/SERVER-RELAY.md', 'docs/RELEASE-SOP.md', '说明.md'];
+const common = ['admin.html', 'README.md', 'LICENSE', 'SPONSORS.md', 'install.ps1', 'install.sh', 'FWArmy.command', 'FWArmy.desktop', 'help.html'];
+const docsList = ['说明.md'];
 const perPlatform = process.platform === 'win32'
   ? ['start.bat', 'stop.bat', 'fwarmy-headless.bat', 'fwarmy-console.bat', 'fwarmy-tray.ps1']
   : ['start.sh', 'stop.sh', 'fwarmy-headless.sh', 'fwarmy-console.sh',
@@ -149,6 +149,10 @@ const icoSrc = path.join(ROOT, 'assets', 'fwarmy.ico');
 if (fs.existsSync(icoSrc)) {
   fs.mkdirSync(path.join(OUT, 'assets'), { recursive: true });
   fs.copyFileSync(icoSrc, path.join(OUT, 'assets', 'fwarmy.ico'));
+}
+for (const shot of ['readme-admin.png', 'readme-admin-zh.png', 'readme-ports-en.png', 'readme-ports-zh.png']) {
+  const src = path.join(ROOT, 'assets', shot);
+  if (fs.existsSync(src)) { fs.mkdirSync(path.join(OUT, 'assets'), { recursive: true }); fs.copyFileSync(src, path.join(OUT, 'assets', shot)); }
 }
 // R132：把解压后的文件夹图标设为 logo（Windows 要求 desktop.ini 带 hidden+system 属性，脚本一次性完成）
 if (process.platform === 'win32') {

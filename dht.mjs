@@ -38,6 +38,7 @@ export const MAX_DGRAM_BYTES = 16 * 1024;
 /** 每来源 IP 入站限速（60 次/分钟，突发 20）：压平 find_node 反射放大的利用（UDP 放大） */
 export const DHT_PEER_RATE_PER_MIN = 60;
 export const DHT_PEER_BURST = 20;
+export const DHT_IP_RATE_MAX = 20_000;
 /** 存储上限：条目数与总字节（网络侧）；本机自发布（from=null）豁免 */
 export const MAX_STORE_KEYS = 512;
 export const MAX_STORE_BYTES = 4 * 1024 * 1024;
@@ -632,6 +633,18 @@ export class DhtJieDian {
         rejected.push({ addr, reason: result.reason ?? 'unknown', detail: result.detail });
         return;
       }
+      if (result.record) {
+        if (result.record.fp !== zhiWen) {
+          attempts.push({ addr, status: 'reject', reason: 'record-target-mismatch' });
+          rejected.push({ addr, reason: 'record-target-mismatch', detail: '记录目标与查询指纹不一致' });
+          return;
+        }
+        if (result.record.extra?.kind === 'fwarmy-client-locator' && result.record.extra.relayFingerprint !== result.signer) {
+          attempts.push({ addr, status: 'reject', reason: 'record-signer-mismatch' });
+          rejected.push({ addr, reason: 'record-signer-mismatch', detail: '定位记录的中继指纹与签名者不一致' });
+          return;
+        }
+      }
       if (env.s > zuiJia.seq) {
         zuiJia.env = env; zuiJia.record = result.record;
         zuiJia.signer = result.signer; zuiJia.from = addr; zuiJia.seq = env.s;
@@ -700,14 +713,18 @@ export class DhtJieDian {
 
   /** 每来源 IP 的入站限速（滑动 60 秒窗口）；超限丢弃，压平反射放大/洪泛。 */
   rateOk(ip, at = this.now()) {
-    const sec = Math.floor(at / 1000);
     let m = this.ipRecent.get(ip);
-    if (!m) { m = new Map(); this.ipRecent.set(ip, m); }
-    let n = 0;
-    for (const [s, v] of m) { if (s <= sec - 60) m.delete(s); else n += v; }
-    if (n >= DHT_PEER_RATE_PER_MIN) return false;
-    if (m.size >= DHT_PEER_BURST + 2) { for (const [s] of m) if (s <= sec) m.delete(s); }
-    m.set(sec, (m.get(sec) || 0) + 1);
+    if (!m) {
+      if (this.ipRecent.size >= DHT_IP_RATE_MAX) this.ipRecent.delete(this.ipRecent.keys().next().value);
+      m = { buf: new Float64Array(DHT_PEER_RATE_PER_MIN), start: 0, count: 0, lastAt: at };
+      this.ipRecent.set(ip, m);
+    }
+    if (at + 1000 < m.lastAt) { m.start = 0; m.count = 0; }
+    const cutoff = at - 60_000;
+    while (m.count && m.buf[m.start] <= cutoff) { m.start = (m.start + 1) % DHT_PEER_RATE_PER_MIN; m.count--; }
+    if (m.count >= DHT_PEER_RATE_PER_MIN) return false;
+    m.buf[(m.start + m.count) % DHT_PEER_RATE_PER_MIN] = at;
+    m.count++; m.lastAt = at;
     return true;
   }
 

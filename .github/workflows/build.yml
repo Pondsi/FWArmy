@@ -45,6 +45,9 @@ jobs:
         with:
           node-version: '24.20.0'
 
+      - name: Install pinned build dependencies
+        run: npm ci
+
       - name: Build single-file binary
         run: node build-sea.mjs
 
@@ -139,6 +142,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Verify release version matches package
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "require('./package.json').version")
+          if [[ "${{ github.ref_type }}" == "tag" && "${{ github.ref_name }}" != "v${VER}" ]]; then
+            echo "tag ${{ github.ref_name }} != package v${VER}" >&2
+            exit 1
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
       - name: Download all platform artifacts
         uses: actions/download-artifact@v4
         with:
@@ -177,8 +192,8 @@ jobs:
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.run_number) }}
-          name: FWArmy ${{ github.ref_type == 'tag' && github.ref_name || format('manual-{0}', github.run_number) }}
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', steps.ver.outputs.version) }}
+          name: FWArmy ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', steps.ver.outputs.version) }}
           draft: ${{ github.event_name == 'workflow_dispatch' }}
           files: |
             dist-release/*.zip

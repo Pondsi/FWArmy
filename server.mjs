@@ -52,6 +52,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
+import { compareVersion, parseSemver, normalizeRelease, chooseUpdate } from './update-sources.mjs';
 import {
   DhtJieDian,
   DHT_PROTOCOL,
@@ -83,7 +84,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.7.36';
+export const VERSION = '0.8.0';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -112,6 +113,7 @@ export const REPLAY_MAX_PASSES = 2;
 export const MAX_ROUTE = 128;
 const MAX_REPLAY_ENTRIES = 50_000;
 const MAX_BLACKLIST_ENTRIES = 50_000;
+const MAX_ORIGIN_ENTRIES = 10_000;
 /** 一条消息每次请求最多试 3 个上游，避免“一个请求放大成 N 次外呼”。 */
 const MAX_FORWARD_PEERS = 3;
 const MAX_MSG_ID = 128;
@@ -1156,8 +1158,10 @@ export async function startServer(options = {}) {
   /** 返回是否落盘成功；失败只记日志、不抛出（后台调用点安全），管理接口必须检查返回值。 */
   /** R161：聚合缓存（buildStats 用；结构性变更 saveCreds/saveCfg 时失效——声明在二者之前避免 TDZ）。 */
   let statsAggCache = new Map(); // "offset:limit" → { at, out }
+  let credsOrderCache = null; // 创建时间倒序；仅结构变更时重排（100k 表避免每次分页全排序）
   function saveCreds() {
     statsAggCache.clear();
+    credsOrderCache = null;
     try {
       writeJsonAtomic(CK, { items: creds });
       return true;
@@ -1714,7 +1718,14 @@ export async function startServer(options = {}) {
   let tlsInfo = null;
   let expandDirty = false;
   let expandTimer = null;
+  let expandCredIndex = new Map();
+  function reindexExpandCreds() {
+    expandCredIndex = new Map();
+    for (const c of expand.inbound) if (c && c.hash) expandCredIndex.set(String(c.hash), c);
+  }
+  reindexExpandCreds();
   function saveExpand() {
+    reindexExpandCreds();
     try { writeJsonAtomic(EXPAND_FILE, expand); expandDirty = false; return true; }
     catch (e) { log('WARN', '写 expand.json 失败：' + (e && e.message || e)); return false; } // 失败保留脏标记
   }
@@ -1919,14 +1930,8 @@ export async function startServer(options = {}) {
   function expandCred(req) {
     const t = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!t) return null;
-    const h = Buffer.from(sha(t), 'hex');
-    let hit = null;
-    for (const c of expand.inbound) {
-      if (c.disabled || !c.hash) continue;
-      const want = Buffer.from(c.hash, 'hex');
-      if (want.length === h.length && crypto.timingSafeEqual(want, h)) hit = c;
-    }
-    return hit;
+    const hit = expandCredIndex.get(sha(t));
+    return hit && !hit.disabled ? hit : null;
   }
   /** R133：凭据端口必须在本机监听端口集合中（多端口体系）；否则强制禁止。 */
   function credPortUnavailable(c) {
@@ -2011,7 +2016,8 @@ export async function startServer(options = {}) {
     }
     const ev1 = pruneMapSize(security.replay, MAX_REPLAY_ENTRIES);
     const ev2 = pruneMapSize(security.blacklist, MAX_BLACKLIST_ENTRIES);
-    return { replayRemoved: r + ev1, blacklistRemoved: b + ev2, replaySize: Object.keys(security.replay).length, blacklistSize: Object.keys(security.blacklist).length };
+    const ev3 = pruneMapSize(security.origins, MAX_ORIGIN_ENTRIES);
+    return { replayRemoved: r + ev1, blacklistRemoved: b + ev2, originRemoved: ev3, replaySize: Object.keys(security.replay).length, blacklistSize: Object.keys(security.blacklist).length, originSize: Object.keys(security.origins).length };
   }
   pruneSecurity(now());
   saveSecurity();
@@ -2063,29 +2069,29 @@ export async function startServer(options = {}) {
     if (cur) {
       if (cur.pub !== pub) {
         security.violations.originMismatch++;
-        saveSecurity();
+        scheduleSecurityFlush();
         return { ok: false, reason: 'origin-key-mismatch' };
       }
       cur.lastAt = now();
       return { ok: true };
     }
     security.origins[origin] = { pub, firstAt: now(), lastAt: now() };
-    saveSecurity();
+    if (Object.keys(security.origins).length > MAX_ORIGIN_ENTRIES) pruneMapSize(security.origins, MAX_ORIGIN_ENTRIES);
+    markSecurityDirty(); // 仅在验签成功后固定；普通新增不再每包同步写全表
     return { ok: true };
   }
   function verifyOrigin({ msgId, origin, originPub, originSig, to, createdAt, envelope }) {
     if (!origin || !originPub || !originSig) return { ok: false, reason: 'origin-signature-required' };
     if (!/^[A-Za-z0-9_-]{6,64}$/.test(origin)) return { ok: false, reason: 'bad-origin' };
+    if (String(originPub).length > 100 || String(originSig).length > 128) return { ok: false, reason: 'bad-origin-key' };
     if (origin === expand.instanceId) return { ok: false, reason: 'loop' };
     let pub;
     try { pub = edPub(originPub); } catch { return { ok: false, reason: 'bad-origin-key' }; }
-    const pin = pinOrigin(origin, originPub);
-    if (!pin.ok) return pin;
     const msg = messageCanonical({ msgId, origin, to, createdAt, envelope });
     let ok = false;
     try { ok = crypto.verify(null, Buffer.from(msg, 'utf8'), pub, Buffer.from(String(originSig), 'base64')); } catch { ok = false; }
-    if (!ok) { security.violations.signatureBad++; saveSecurity(); return { ok: false, reason: 'bad-origin-signature' }; }
-    return { ok: true };
+    if (!ok) { security.violations.signatureBad++; markSecurityDirty(); return { ok: false, reason: 'bad-origin-signature' }; }
+    return pinOrigin(origin, originPub); // 验签成功后才允许抢注/更新来源公钥
   }
   function signAsSelf(msgId, to, createdAt, envelope) {
     if (!identityKey) return null;
@@ -2185,6 +2191,7 @@ export async function startServer(options = {}) {
 
   /* ── DHT 发现层（默认强制开启；只做设备发现，消息仍走凭据通道）──── */
   let dhtNodes = [];
+  const dhtPublishInflight = new Map();
   let dhtZhiWen = '';
   let dhtRetryDelayMs = cfg.dht.retryBaseMs;
   let dhtState = { lastPublishAt: 0, lastPublishSeq: 0, lastStoredOn: [], lastError: '', lastYindao: null, selfPublishes: 0 };
@@ -2453,21 +2460,27 @@ export async function startServer(options = {}) {
     }
   }
   async function dhtPublishRecord({ zhiWen, record }) {
-    const node = dhtNodes[0];
-    if (!node || !node.listening) return { ok: false, error: 'dht-not-running' };
-    try {
-      const r = await node.publish({ zhiWen, record });
-      dhtState.lastPublishAt = Date.now();
-      dhtState.lastPublishSeq = r.seq;
-      dhtState.lastStoredOn = r.storedOn;
-      dhtState.lastError = '';
-      dhtState.selfPublishes += 1;
-      return { ok: true, key: r.key, seq: r.seq, storedOn: r.storedOn };
-    } catch (e) {
-      dhtState.lastError = String((e && e.message) || e).slice(0, 200);
-      log('WARN', `[dht] 发布失败：${dhtState.lastError}`);
-      return { ok: false, error: dhtState.lastError };
-    }
+    const prev = dhtPublishInflight.get(zhiWen);
+    if (prev) return prev;
+    const task = (async () => {
+      const node = dhtNodes[0];
+      if (!node || !node.listening) return { ok: false, error: 'dht-not-running' };
+      try {
+        const r = await node.publish({ zhiWen, record });
+        dhtState.lastPublishAt = Date.now();
+        dhtState.lastPublishSeq = r.seq;
+        dhtState.lastStoredOn = r.storedOn;
+        dhtState.lastError = '';
+        dhtState.selfPublishes += 1;
+        return { ok: true, key: r.key, seq: r.seq, storedOn: r.storedOn };
+      } catch (e) {
+        dhtState.lastError = String((e && e.message) || e).slice(0, 200);
+        log('WARN', `[dht] 发布失败：${dhtState.lastError}`);
+        return { ok: false, error: dhtState.lastError };
+      }
+    })();
+    dhtPublishInflight.set(zhiWen, task);
+    try { return await task; } finally { if (dhtPublishInflight.get(zhiWen) === task) dhtPublishInflight.delete(zhiWen); }
   }
   /** 本站服务记录：别人据此发现「这台中继站」，含身份公钥与 TLS 指纹用于核对互信；R135n 追加 UDP 端口宣告（发现即引导）。 */
   function dhtSelfRecord() {
@@ -2828,18 +2841,36 @@ export async function startServer(options = {}) {
    * 分钟采用与速度统计一致的最近 60 秒（按秒聚合、有界内存），无需 Redis。
    * 核验到队列变更及 record 之间没有 await；并发请求不能穿透剩余额度。
    */
+  const gatePending = new Map(); // credId → {r,b} 在途预留，防并发请求同时穿透速率/配额
+  function pendingGate(c) {
+    let p = gatePending.get(c.id);
+    if (!p) { p = { r: 0, b: 0 }; gatePending.set(c.id, p); }
+    return p;
+  }
+  function reserveGate(c, costBytes, now = Date.now()) {
+    const g = gate(c, costBytes, now);
+    if (!g.ok) return g;
+    const p = pendingGate(c); p.r++; p.b += costBytes;
+    return { ...g, reservation: { bytes: costBytes } };
+  }
+  function releaseGate(c, reservation) {
+    const p = gatePending.get(c.id);
+    if (!p || !reservation) return;
+    p.r = Math.max(0, p.r - 1); p.b = Math.max(0, p.b - reservation.bytes);
+    if (!p.r && !p.b) gatePending.delete(c.id);
+  }
   function gate(c, costBytes = 0, now = Date.now()) {
-    const lim = eff(c), s = credStat(c), date = new Date(now);
+    const lim = eff(c), s = credStat(c), pending = gatePending.get(c.id) || { r: 0, b: 0 }, date = new Date(now);
     const reject = (error, scope, limit, used) => ({ ok: false, code: 429, error, scope, limit, used });
     for (const [scope, bucket] of [['daily', s.days[dayKey(date)]], ['monthly', s.months[monthKey(date)]], ['total', s.total], ['yearly', s.years[yearKey(date)]]]) {
-      const requests = bucket?.requests || 0, bytes = (bucket?.bytesIn || 0) + (bucket?.bytesOut || 0);
+      const requests = (bucket?.requests || 0) + pending.r, bytes = (bucket?.bytesIn || 0) + (bucket?.bytesOut || 0) + pending.b;
       const rq = lim[scope + 'Requests'], bq = lim[scope + 'Bytes'];
       if (rq > 0 && requests + 1 > rq) return reject(scope + '-requests-quota', scope, rq, requests);
       if (costBytes > 0 && bq > 0 && bytes + costBytes > bq) return reject(scope + '-quota', scope, bq, bytes);
     }
     const speed = speedFor(c.id, now);
-    if (speed.reqPerMin + 1 > lim.ratePerMin) return reject('rate-limit', 'rate', lim.ratePerMin, speed.reqPerMin);
-    if (costBytes > 0 && speed.bytesPerMin + costBytes > lim.bytesPerMin) return reject('bytes-rate-limit', 'rate', lim.bytesPerMin, speed.bytesPerMin);
+    if (speed.reqPerMin + pending.r + 1 > lim.ratePerMin) return reject('rate-limit', 'rate', lim.ratePerMin, speed.reqPerMin + pending.r);
+    if (costBytes > 0 && speed.bytesPerMin + pending.b + costBytes > lim.bytesPerMin) return reject('bytes-rate-limit', 'rate', lim.bytesPerMin, speed.bytesPerMin + pending.b);
     return { ok: true };
   }
 
@@ -2857,6 +2888,7 @@ export async function startServer(options = {}) {
     const now = Date.now();
     for (const [did, v] of ren) {
       const q = v.queue.filter((x) => x.exp > now);
+      queuedCount = Math.max(0, queuedCount - (v.queue.length - q.length));
       if (q.length !== v.queue.length) v.queue = q;
       if (!q.length && now - v.lastSeen > 10 * 60_000) ren.delete(did);
     }
@@ -2870,6 +2902,7 @@ export async function startServer(options = {}) {
   /** 实例级队列总字节预算（F13）：多用户大信封时内存有上限；超预算拒收 queue-full，不静默丢。 */
   const QUEUE_BYTE_BUDGET = 64 * 1024 * 1024;
   let queuedBytes = 0;
+  let queuedCount = 0;
   function queuedBytesSum() {
     let n = 0;
     for (const v of ren.values()) for (const x of v.queue) n += Buffer.byteLength(x.env, 'utf8');
@@ -2885,6 +2918,7 @@ export async function startServer(options = {}) {
     // 时钟回拨乱序时由 queueClean 5s 全量兜底。
     while (queue.length && queue[0].exp <= now) {
       queuedBytes = Math.max(0, queuedBytes - Buffer.byteLength(queue[0].env, 'utf8'));
+      queuedCount = Math.max(0, queuedCount - 1);
       queue.shift();
     }
     if (queue.length >= cfg.queuePerUser) return { ok: false, code: 'queue-full', body: { ok: false, error: 'queue-full' }, rejected: 1 };
@@ -2894,10 +2928,18 @@ export async function startServer(options = {}) {
     queue.push({ id, env, addition: addition || null, exp: now + TTL_MS }); // R135g：附加内容随队列条目存储，poll 同序返回
     y.queue = queue;
     queuedBytes += envBytes;
+    queuedCount++;
     // 在线状态只由 register/heartbeat/poll/bye 刷新：发送方持续发消息不能替收件人续在线（F13）。
     return { ok: true, id, body: { ok: true, queued: true }, bytesIn: envBytes, relayed: 1 };
   }
 
+  function removeQueuedById(to, id) {
+    const y = ren.get(to); if (!y) return;
+    const hit = y.queue.find((x) => x.id === id); if (!hit) return;
+    y.queue = y.queue.filter((x) => x.id !== id);
+    queuedCount = Math.max(0, queuedCount - 1);
+    queuedBytes = Math.max(0, queuedBytes - Buffer.byteLength(hit.env, 'utf8'));
+  }
   function peerCredential(p) {
     return p && p.credential ? secret.open(p.credential, 'expand.credential.' + p.id) : '';
   }
@@ -3169,29 +3211,40 @@ export async function startServer(options = {}) {
     });
     res.end(b);
   }
+  const BODY_BYTE_BUDGET = 64 * 1024 * 1024;
+  let bodyBytesInFlight = 0;
   async function body(req, max = 1024 * 1024) {
-    // R162：content-length 已知时预分配单缓冲直写（免分块数组 + Buffer.concat 二次拷贝）；声明与实收不一致拒绝
     const clen = Number(req.headers['content-length']);
     if (Number.isInteger(clen) && clen > 0 && clen <= max) {
-      const buf = Buffer.allocUnsafe(clen);
-      let off = 0;
-      for await (const c of req) {
-        if (off + c.length > clen) throw new Error('too-large');
-        c.copy(buf, off);
-        off += c.length;
-      }
-      if (off !== clen) throw new Error('too-large');
-      let j;
-      try { j = JSON.parse(buf.toString('utf8') || '{}'); } catch { throw new Error('bad-json'); }
-      if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('bad-json-object');
-      return j;
+      if (bodyBytesInFlight + clen > BODY_BYTE_BUDGET) throw new Error('body-busy');
+      bodyBytesInFlight += clen;
+      try {
+        const buf = Buffer.allocUnsafe(clen);
+        let off = 0;
+        for await (const c of req) {
+          if (off + c.length > clen) throw new Error('too-large');
+          c.copy(buf, off); off += c.length;
+        }
+        if (off !== clen) throw new Error('too-large');
+        let j;
+        try { j = JSON.parse(buf.toString('utf8') || '{}'); } catch { throw new Error('bad-json'); }
+        if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('bad-json-object');
+        return j;
+      } finally { bodyBytesInFlight -= clen; }
     }
     const bu = []; let n = 0;
-    for await (const c of req) { n += c.length; if (n > max) throw new Error('too-large'); bu.push(c); }
-    let j;
-    try { j = JSON.parse(Buffer.concat(bu).toString('utf8') || '{}'); } catch { throw new Error('bad-json'); }
-    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('bad-json-object');
-    return j;
+    try {
+      for await (const c of req) {
+        if (n + c.length > max || bodyBytesInFlight + c.length > BODY_BYTE_BUDGET) throw new Error(n + c.length > max ? 'too-large' : 'body-busy');
+        n += c.length;
+        bodyBytesInFlight += c.length;
+        bu.push(c);
+      }
+      let j;
+      try { j = JSON.parse(Buffer.concat(bu).toString('utf8') || '{}'); } catch { throw new Error('bad-json'); }
+      if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('bad-json-object');
+      return j;
+    } finally { bodyBytesInFlight -= n; }
   }
   let ADMIN_HTML = '';
   function adminHtml() {
@@ -3280,7 +3333,8 @@ export async function startServer(options = {}) {
   }
   /** 凭据按创建时间倒序（新凭据排第一页，创建后刷新立即可见；同毫秒保持插入序）。 */
   function credsNewestFirst() {
-    return Object.values(creds).sort((a, b) => (a.createdAt === b.createdAt ? 0 : a.createdAt < b.createdAt ? 1 : -1));
+    if (!credsOrderCache) credsOrderCache = Object.values(creds).sort((a, b) => (a.createdAt === b.createdAt ? 0 : a.createdAt < b.createdAt ? 1 : -1));
+    return credsOrderCache;
   }
   function buildStats(u) {
     // R153b：兜底——内置公用凭据惰性确保；名称按创建时刻语言（cfg.lang || zh-CN），创建后不因换语言改名。
@@ -3313,7 +3367,7 @@ export async function startServer(options = {}) {
       uptimeSec: Math.round((Date.now() - STARTED) / 1000),
       accepting: !!cfg.accepting,
       users: [...ren.values()].filter((v) => now - v.lastSeen < zaiXianTtl()).length,
-      queued: [...ren.values()].reduce((n, v) => n + v.queue.filter((x) => x.exp > now).length, 0),
+      queued: queuedCount,
       config: cfg,
       totals: { ...withBytes(total), today: withBytes(today), month: withBytes(month), year: withBytes(year), speed: totalSpeed(), peakPerMin: peak, peakAt: stats.peakAt },
       perCredential: list,
@@ -3342,7 +3396,7 @@ export async function startServer(options = {}) {
 
   // ── 自动更新（只在单文件运行时可执行替换；源码运行只允许检查）──
   function emptyUpdate() {
-    return { auto: 'check', intervalHours: 6, lastCheck: 0, latest: null, lastError: '', lastInstall: null, triedVersion: '', triedAt: 0, progress: null };
+    return { auto: 'check', intervalHours: 6, lastCheck: 0, latest: null, lastError: '', lastInstall: null, triedVersion: '', triedAt: 0, progress: null, sourceStatus: [] };
   }
   function normUpdate(raw) {
     const o = emptyUpdate();
@@ -3354,6 +3408,7 @@ export async function startServer(options = {}) {
     o.lastError = String(raw.lastError || '').slice(0, 400);
     o.triedVersion = String(raw.triedVersion || '');
     o.triedAt = Number(raw.triedAt) || 0;
+    o.sourceStatus = Array.isArray(raw.sourceStatus) ? raw.sourceStatus.slice(0, 4).map((x) => ({ source: String(x.source || ''), ok: !!x.ok, version: String(x.version || ''), error: String(x.error || '').slice(0, 160) })) : [];
     if (raw.lastInstall && typeof raw.lastInstall === 'object') {
       o.lastInstall = {
         version: String(raw.lastInstall.version || ''), at: Number(raw.lastInstall.at) || 0,
@@ -3364,6 +3419,7 @@ export async function startServer(options = {}) {
       const a = raw.latest.asset && typeof raw.latest.asset === 'object' ? raw.latest.asset : null;
       o.latest = {
         version: String(raw.latest.version || ''), tag: String(raw.latest.tag || ''),
+        source: String(raw.latest.source || 'github'),
         name: String(raw.latest.name || '').slice(0, 160), publishedAt: String(raw.latest.publishedAt || ''),
         notes: String(raw.latest.notes || '').slice(0, 6000), url: String(raw.latest.url || ''),
         sumsUrl: String(raw.latest.sumsUrl || ''),
@@ -3402,26 +3458,8 @@ export async function startServer(options = {}) {
     if (process.platform === 'linux' && process.arch === 'x64') return 'linux-x64';
     return '';
   }
-  function verParts(v) {
-    return String(v || '').replace(/^v/i, '').split(/[.+-]/).map((x) => (/^\d+$/.test(x) ? Number(x) : x));
-  }
-  function compareVersion(a, b) {
-    const A = verParts(a), B = verParts(b);
-    for (let i = 0; i < Math.max(A.length, B.length); i++) {
-      const x = A[i], y = B[i];
-      if (x === undefined) return -1;
-      if (y === undefined) return 1;
-      if (typeof x === 'number' && typeof y === 'number') { if (x !== y) return x < y ? -1 : 1; continue; }
-      const sx = String(x), sy = String(y);
-      if (sx !== sy) return sx < sy ? -1 : 1;
-    }
-    return 0;
-  }
   function queuedTotal() {
-    const t = Date.now();
-    let n = 0;
-    for (const v of ren.values()) n += v.queue.filter((x) => x.exp > t).length;
-    return n;
+    return queuedCount; // 入队/出队/过期/回滚增量维护；5s queueClean 兜底，避免每次更新检查全表扫描
   }
   function updateSummary() {
     const latest = upd.latest;
@@ -3453,6 +3491,7 @@ export async function startServer(options = {}) {
       intervalHours: upd.intervalHours,
       lastCheck: upd.lastCheck,
       lastError: upd.lastError,
+      sourceStatus: upd.sourceStatus || [],
       latest,
       updateAvailable: available,
       canInstall: !!(IS_SEA && platform && available && assetOk && !updateInstalling && !staged), // R135w：等待重启（staged）期间不可再点
@@ -3471,7 +3510,8 @@ export async function startServer(options = {}) {
       if (process.env.FWARMY_UPDATE_TEST === '1') return u.protocol === 'http:' || u.protocol === 'https:';
       if (u.protocol !== 'https:') return false;
       const host = u.hostname.toLowerCase();
-      return host === 'github.com' || host.endsWith('.github.com') || host.endsWith('.githubusercontent.com');
+      return host === 'github.com' || host === 'api.github.com' || host.endsWith('.github.com') || host.endsWith('.githubusercontent.com')
+        || host === 'gitee.com' || host === 'api.gitee.com' || host.endsWith('.gitee.com') || host.endsWith('.giteeusercontent.com');
     } catch { return false; }
   }
   /** 手动跟随有限跳重定向：逐跳校验协议/主机，拒绝循环与 https→http 降级。 */
@@ -3497,14 +3537,15 @@ export async function startServer(options = {}) {
     }
     throw new Error('update-redirect-too-many');
   }
-  async function fetchText(url, timeout = 15_000) {
+  async function fetchText(url, timeout = 15_000, accept = 'application/vnd.github+json') {
     const r = await fetchWithHops(url, {
-      headers: { 'user-agent': `FWArmy/${VERSION}`, accept: 'application/vnd.github+json' },
+      headers: { 'user-agent': `FWArmy/${VERSION}`, accept },
       timeoutMs: timeout,
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return await r.text();
   }
+  const UPDATE_ASSET_MAX_BYTES = 512 * 1024 * 1024;
   async function fetchToFile(url, dest) {
     // R152：下载失败自动重试 3 次（网络瞬断/GitHub CDN 抖动常见；指数退避 2s/4s）
     // R158：流式下载并更新 upd.progress（前端进度条轮询展示）
@@ -3517,9 +3558,12 @@ export async function startServer(options = {}) {
         });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const total = Number(r.headers.get('content-length')) || 0;
+        if (total > UPDATE_ASSET_MAX_BYTES) throw new Error('update-asset-too-large');
         upd.progress = { phase: 'download', pct: 5, got: 0, total, detail: '下载中…' };
         if (!r.body) {
-          fs.writeFileSync(dest, Buffer.from(await r.arrayBuffer()));
+          const all = Buffer.from(await r.arrayBuffer());
+          if (all.length > UPDATE_ASSET_MAX_BYTES) throw new Error('update-asset-too-large');
+          fs.writeFileSync(dest, all);
           upd.progress = null;
           return;
         }
@@ -3530,6 +3574,7 @@ export async function startServer(options = {}) {
         const counter = new Transform({
           transform(chunk, _enc, cb) {
             got += chunk.length;
+            if (got > UPDATE_ASSET_MAX_BYTES) { cb(new Error('update-asset-too-large')); return; }
             if (total > 0 && got % (1 << 20) < 65536) {
               upd.progress = { phase: 'download', pct: Math.min(80, 5 + Math.round((got / total) * 75)), got, total, detail: `下载中… ${fmtB(got)} / ${fmtB(total)}` };
             }
@@ -3557,6 +3602,22 @@ export async function startServer(options = {}) {
       s.on('error', reject);
       s.on('data', (d) => h.update(d));
       s.on('end', () => resolve(h.digest('hex')));
+    });
+  }
+  function runCommand(file, args, { timeoutMs = 120_000, maxOutput = 4 * 1024 * 1024 } = {}) {
+    return new Promise((resolve, reject) => {
+      const child = spawn(file, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '', err = '', bytes = 0;
+      const take = (buf, which) => {
+        bytes += buf.length;
+        if (bytes > maxOutput) { try { child.kill(); } catch { /* noop */ } reject(new Error('command-output-too-large')); return; }
+        if (which === 'out') out += String(buf); else err += String(buf);
+      };
+      child.stdout.on('data', (b) => take(b, 'out'));
+      child.stderr.on('data', (b) => take(b, 'err'));
+      const timer = setTimeout(() => { try { child.kill(); } catch { /* noop */ } reject(new Error('command-timeout')); }, timeoutMs);
+      child.on('error', (e) => { clearTimeout(timer); reject(e); });
+      child.on('close', (status) => { clearTimeout(timer); resolve({ status, stdout: out, stderr: err }); });
     });
   }
   /** 更新后的健康判定：HTTP 200 + FWArmy 产品 + 目标版本 + 同数据目录身份（F04）。 */
@@ -3592,46 +3653,72 @@ export async function startServer(options = {}) {
     }
     return '';
   }
+  async function fetchJson(url, timeout = 15_000, accept = 'application/json') {
+    const r = await fetchWithHops(url, { headers: { 'user-agent': `FWArmy/${VERSION}`, accept }, timeoutMs: timeout });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return await r.json();
+  }
+  function updateApiBases() {
+    const gh = String(process.env.FWARMY_UPDATE_API || 'https://api.github.com/repos/Pondsi/FWArmy').replace(/\/+$/, '');
+    const gitee = String(process.env.FWARMY_UPDATE_API_GITEE || 'https://gitee.com/api/v5/repos/pondsi/FWArmy').replace(/\/+$/, '');
+    if (process.env.FWARMY_UPDATE_TEST !== '1') {
+      if (gh !== 'https://api.github.com/repos/Pondsi/FWArmy' || gitee !== 'https://gitee.com/api/v5/repos/pondsi/FWArmy') throw new Error('update-api-not-allowed');
+    }
+    return { github: gh, gitee };
+  }
+  async function latestStableReleases(base, source) {
+    const accept = source === 'github' ? 'application/vnd.github+json' : 'application/json';
+    const j = await fetchJson(`${base}/releases?per_page=30`, 15_000, accept);
+    const list = Array.isArray(j) ? j : (Array.isArray(j.releases) ? j.releases : []);
+    const stable = list.filter((r) => r && !r.draft && !r.prerelease && parseSemver(String(r.tag_name || r.tag || '').replace(/^v/i, '')));
+    stable.sort((a, b) => compareVersion(String(b.tag_name || b.tag || '').replace(/^v/i, ''), String(a.tag_name || a.tag || '').replace(/^v/i, '')));
+    return stable.slice(0, 5);
+  }
+  async function fetchSourceUpdate(source, base, platform) {
+    const releases = await latestStableReleases(base, source);
+    if (!releases.length) throw new Error('no-stable-release');
+    let lastErr = null;
+    for (const rel of releases) {
+      try {
+        let assets = Array.isArray(rel.assets) ? rel.assets : [];
+        if (source === 'gitee') {
+          const files = await fetchJson(`${base}/releases/${rel.id}/attach_files`, 15_000, 'application/json');
+          assets = Array.isArray(files) ? files : (Array.isArray(files.attach_files) ? files.attach_files : []);
+        }
+        const normalized = normalizeRelease(source, rel, assets, platform);
+        if (normalized.asset) return normalized;
+        lastErr = new Error('no-platform-asset');
+      } catch (e) { lastErr = e; }
+    }
+    throw lastErr || new Error('no-platform-asset');
+  }
   async function checkUpdate(manual = false, allowAuto = true) {
     if (updateChecking || updateClosed) return updateView();
     updateChecking = true;
     try {
-      const apiBase = String(process.env.FWARMY_UPDATE_API || 'https://api.github.com/repos/Pondsi/FWArmy').replace(/\/+$/, '');
-      if (process.env.FWARMY_UPDATE_TEST !== '1' && apiBase !== 'https://api.github.com/repos/Pondsi/FWArmy') {
-        throw new Error('update-api-not-allowed');
-      }
-      const r = await fetchWithHops(`${apiBase}/releases/latest`, {
-        headers: { 'user-agent': `FWArmy/${VERSION}`, accept: 'application/vnd.github+json' },
-        timeoutMs: 15_000,
-      });
-      if (!r.ok) throw new Error('HTTP ' + r.status + (r.status === 403 ? '（GitHub 限流，稍后再试）' : ''));
-      const j = await r.json();
-      const tag = String(j.tag_name || '').trim();
-      const version = tag.replace(/^v/i, '');
-      if (!version) throw new Error('release 没有 tag_name');
+      const bases = updateApiBases();
       const platform = updatePlatform();
-      const suffix = platform === 'win-x64' ? `-${platform}.zip` : (platform ? `-${platform}.tar.gz` : '');
-      const assets = Array.isArray(j.assets) ? j.assets : [];
-      const asset = suffix ? assets.find((a) => String(a.name || '').endsWith(suffix)) : null;
-      const sums = assets.find((a) => String(a.name || '') === 'SHA256SUMS');
-      upd.latest = {
-        version, tag,
-        name: String(j.name || '').slice(0, 160),
-        publishedAt: String(j.published_at || ''),
-        notes: String(j.body || '').slice(0, 6000),
-        url: String(j.html_url || ''),
-        sumsUrl: sums ? String(sums.browser_download_url || '') : '',
-        asset: asset ? {
-          name: String(asset.name || ''), size: Number(asset.size) || 0,
-          url: String(asset.browser_download_url || ''),
-          sha256: String(asset.digest || '').replace(/^sha256:/i, '').toLowerCase(),
-        } : null,
-      };
+      // 双源并行：单源失败静默降级；双失败合并原因；双成功只保留最高 semver 的发布信息。
+      const settled = await Promise.allSettled([
+        fetchSourceUpdate('github', bases.github, platform),
+        fetchSourceUpdate('gitee', bases.gitee, platform),
+      ]);
+      const candidates = settled.map((x, i) => x.status === 'fulfilled'
+        ? { ok: true, source: i === 0 ? 'github' : 'gitee', release: x.value }
+        : { ok: false, source: i === 0 ? 'github' : 'gitee', error: String(x.reason && x.reason.message || x.reason).slice(0, 160) });
+      upd.sourceStatus = candidates.map((c) => ({ source: c.source, ok: c.ok, version: c.ok ? c.release.version : '', error: c.ok ? '' : c.error }));
+      const chosen = chooseUpdate(candidates);
+      if (!chosen) {
+        const errors = candidates.filter((c) => !c.ok).map((c) => (c.source === 'github' ? 'GitHub' : 'Gitee') + ': ' + c.error).join('；');
+        throw new Error(errors || 'update-no-source');
+      }
+      const version = chosen.version;
+      upd.latest = chosen;
       upd.lastCheck = Date.now();
       upd.lastError = '';
       saveUpdate();
       const available = compareVersion(version, VERSION) > 0;
-      log('INFO', `更新检查：当前 ${VERSION}，最新 ${version}${available ? '（有新版本）' : ''}${manual ? '（手动）' : ''}`);
+      log('INFO', `更新检查：当前 ${VERSION}，最新 ${version}（${chosen.source === 'gitee' ? 'Gitee' : 'GitHub'}）${available ? '（有新版本）' : ''}${manual ? '（手动）' : ''}`);
       // 同版本失败后 6 小时内不自动重试；之后有界退避重试，而不是永久跳过（F04）。
       const triedRecently = upd.triedVersion === version && Date.now() - (upd.triedAt || 0) < 6 * 3600_000;
       if (allowAuto && upd.auto === 'install' && available && !triedRecently && !updateInstalling) {
@@ -3706,37 +3793,27 @@ export async function startServer(options = {}) {
       upd.progress = { phase: 'extract', pct: 90, detail: '解压安装包…' };
       const extract = path.join(work, 'extract');
       fs.mkdirSync(extract, { recursive: true });
-      // F12：解压前先列条目——拒绝绝对路径/盘符/上级逃逸/条目数爆炸（可离线用合成恶意包测试）。
+      // F12：解压前两次异步清点——名称防逃逸，详细模式拒绝链接/设备；Windows 无 tar 时失败关闭，不走无预检的 PowerShell 解压。
       {
-        const listTar = process.platform === 'win32'
-          ? path.join(process.env.SystemRoot || 'C:\Windows', 'System32', 'tar.exe')
-          : 'tar';
-        const canList = process.platform !== 'win32' || fs.existsSync(listTar);
-        if (canList) {
-          const lx = spawnSync(listTar, ['-tf', archive], { timeout: 60_000, encoding: 'utf8' });
-          if (lx.status !== 0) throw new Error('archive-list-failed');
-          const entries = String(lx.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-          if (entries.length > 2000) throw new Error('archive-too-many-entries');
-          for (const en of entries) {
-            const norm = en.replace(/\\/g, '/');
-            if (norm.startsWith('/') || /^[A-Za-z]:/.test(norm) || norm.split('/').includes('..')) {
-              throw new Error('archive-entry-path-not-allowed');
-            }
-          }
+        const tarExe = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+        if (process.platform === 'win32' && !fs.existsSync(tarExe)) throw new Error('archive-precheck-unavailable');
+        const lx = await runCommand(tarExe, ['-tf', archive], { timeoutMs: 60_000 });
+        if (lx.status !== 0) throw new Error('archive-list-failed');
+        const entries = String(lx.stdout || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+        if (entries.length > 2000) throw new Error('archive-too-many-entries');
+        for (const en of entries) {
+          const norm = en.replace(/\\/g, '/');
+          if (norm.startsWith('/') || /^[A-Za-z]:/.test(norm) || norm.split('/').includes('..')) throw new Error('archive-entry-path-not-allowed');
+        }
+        const tv = await runCommand(tarExe, ['-tvf', archive], { timeoutMs: 60_000 });
+        if (tv.status !== 0) throw new Error('archive-type-list-failed');
+        for (const line of String(tv.stdout || '').split(/\r?\n/).filter(Boolean)) {
+          if (!/^[-d]/.test(line)) throw new Error('archive-link-or-device-not-allowed');
         }
       }
-      let x;
-      if (process.platform === 'win32') {
-        const tarExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
-        if (fs.existsSync(tarExe)) x = spawnSync(tarExe, ['-xf', archive, '-C', extract], { timeout: 120_000, encoding: 'utf8' });
-        if (!x || x.status !== 0) {
-          const q = (s) => String(s).replace(/'/g, "''");
-          x = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Expand-Archive -LiteralPath '${q(archive)}' -DestinationPath '${q(extract)}' -Force`], { timeout: 120_000, encoding: 'utf8' });
-        }
-      } else {
-        x = spawnSync('tar', ['-xzf', archive, '-C', extract], { timeout: 120_000, encoding: 'utf8' });
-      }
-      if (!x || x.status !== 0) throw new Error('extract-failed: ' + String((x && (x.stderr || x.stdout)) || '').slice(0, 120));
+      const tarExe = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+      const x = await runCommand(tarExe, [archive.toLowerCase().endsWith('.zip') ? '-xf' : '-xzf', archive, '-C', extract], { timeoutMs: 120_000 });
+      if (x.status !== 0) throw new Error('extract-failed: ' + String(x.stderr || x.stdout).slice(0, 120));
       // F12：解压后清点产物——拒绝符号链接与超量解压；预期单文件程序之外只允许有限伴随文件。
       {
         const budget = 512 * 1024 * 1024;
@@ -3757,7 +3834,9 @@ export async function startServer(options = {}) {
       const found = findUpdateBinary(extract, binName);
       if (!found) throw new Error('binary-not-found');
       if (process.platform !== 'win32') fs.chmodSync(found, 0o755);
-      const newVer = spawnSync(found, ['--version'], { timeout: 30_000, encoding: 'utf8', windowsHide: true });
+      let newVer;
+      try { newVer = await runCommand(found, ['--version'], { timeoutMs: 30_000 }); }
+      catch { throw new Error('new-binary-cannot-run'); }
       if (newVer.status !== 0 || !/FWArmy/.test(String(newVer.stdout))) throw new Error('new-binary-cannot-run');
       if (process.env.FWARMY_UPDATE_TEST !== '1' && !String(newVer.stdout).includes(`FWArmy ${latest.version}`)) {
         throw new Error('new-binary-version-mismatch');
@@ -3782,6 +3861,8 @@ export async function startServer(options = {}) {
       return updateView();
     } catch (e) {
       const msg = String(e && e.message || e).slice(0, 300);
+      pendingUpdatePath = '';
+      try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* 清理失败不掩盖原错误 */ }
       updateFreeze = false;
       upd.lastError = msg;
       upd.lastInstall = { version: latest.version, at: Date.now(), ok: false, error: msg };
@@ -3909,7 +3990,13 @@ export async function startServer(options = {}) {
       upd.lastInstall = { version: upd.latest ? upd.latest.version : '', at: Date.now(), ok: false, error: upd.lastError };
       saveUpdate();
       log('ERROR', '更新替换失败：' + upd.lastError);
-      try { spawn(current, args, { detached: true, stdio: 'ignore', cwd: path.dirname(current), windowsHide: true }).unref(); } catch { /* noop */ }
+      try {
+        const fb = spawn(current, args, { detached: true, stdio: 'ignore', cwd: path.dirname(current), windowsHide: true });
+        if (!fb.pid) throw new Error('fallback-spawn-failed');
+        fb.on('error', (e) => log('ERROR', '更新回滚：旧版本启动失败 ' + String(e && e.message || e).slice(0, 160)));
+        fb.unref();
+        for (let i = 0; i < 120; i++) { await sleep(250); if (await probeLocalIdentity(actualPort || opt.port, { version: VERSION, dataDirHash })) { setTimeout(() => process.exit(0), 100); return; } }
+      } catch { /* 下方退出并留下明确错误 */ }
       setTimeout(() => process.exit(1), 500);
     }
   }
@@ -3954,11 +4041,21 @@ export async function startServer(options = {}) {
     const launch = IS_SEA
       ? { cmd: current, args }
       : { cmd: current, args: [SELF_FILE || path.join(HERE, 'server.mjs'), ...args] };
+    const fallbackCurrent = async () => {
+      try {
+        const fb = spawn(launch.cmd, launch.args, { detached: true, stdio: 'ignore', cwd: IS_SEA ? path.dirname(current) : HERE, windowsHide: true });
+        if (!fb.pid) return false;
+        fb.on('error', (e) => log('ERROR', '自动重启：回滚进程启动失败 ' + String(e && e.message || e).slice(0, 160)));
+        fb.unref();
+        for (let i = 0; i < 120; i++) { await sleep(250); if (await probeLocalIdentity(actualPort || opt.port, { version: VERSION, dataDirHash })) return true; }
+      } catch { /* 下方明确报告 */ }
+      return false;
+    };
     const child = spawn(launch.cmd, launch.args, { detached: true, stdio: 'ignore', cwd: IS_SEA ? path.dirname(current) : HERE, windowsHide: true });
     if (!child.pid) {
-      log('ERROR', '自动重启：spawn 失败');
-      autoRestartTimer = setTimeout(() => void doAutoRestart(), 60_000);
-      if (autoRestartTimer.unref) autoRestartTimer.unref();
+      log('ERROR', '自动重启：spawn 失败，尝试回滚当前版本');
+      if (await fallbackCurrent()) { log('INFO', '自动重启：回滚进程健康，旧进程退出'); setTimeout(() => process.exit(0), 100); }
+      else log('ERROR', '自动重启：回滚也失败，请手动启动 FWArmy');
       return;
     }
     child.on('error', (e) => log('ERROR', '自动重启：新进程启动失败 ' + String(e && e.message || e).slice(0, 200)));
@@ -3971,7 +4068,10 @@ export async function startServer(options = {}) {
       if (await probeLocalIdentity(actualPort || opt.port, expect)) { healthy = true; break; }
     }
     if (!healthy) {
-      log('ERROR', '自动重启：新进程健康检查未通过（保留当前进程继续运行）');
+      try { child.kill(); } catch { /* noop */ }
+      log('ERROR', '自动重启：新进程健康检查未通过，尝试回滚当前版本');
+      if (await fallbackCurrent()) { log('INFO', '自动重启：回滚进程健康，旧进程退出'); setTimeout(() => process.exit(0), 100); }
+      else log('ERROR', '自动重启：回滚也失败，请手动启动 FWArmy');
       return;
     }
     log('INFO', '自动重启：新进程健康（产品/版本/数据目录核对通过），旧进程退出');
@@ -4877,8 +4977,9 @@ export async function startServer(options = {}) {
     const t0 = Date.now();
     let u;
     try { u = new URL(req.url || '/', 'http://x'); } catch { return send(res, 400, { ok: false, error: 'bad-url' }); }
-    let c = null, recorded = false;
+    let c = null, recorded = false, reservation = null;
     const reply = (code, obj, usage = {}) => {
+      if (c && reservation) { releaseGate(c, reservation); reservation = null; }
       if (c && !recorded) { record(c, usage); recorded = true; }
       return send(res, code, obj);
     };
@@ -4902,7 +5003,7 @@ export async function startServer(options = {}) {
           ok: true, server: 'fwarmy-relay', product: PRODUCT,
           version: (process.env.FWARMY_UPDATE_TEST === '1' && process.env.FWARMY_FAKE_VERSION) ? process.env.FWARMY_FAKE_VERSION : VERSION,
           accepting: cfg.accepting, instanceId: expand.instanceId, dataDirHash,
-          presenceTtlMs: cfg.presenceTtlMs, secure: !!req.socket.encrypted, tls: tlsPublicView(),
+          presenceTtlMs: cfg.presenceTtlMs, secure: !!req.socket.encrypted, tls: (() => { const v = tlsPublicView(); delete v.certPath; return v; })(),
           tray: trayStatus(), // R146：托盘状态（fwarmy-tray.ps1 写入 tray-state.json），诊断「看不到图标」的原因
         });
       }
@@ -4952,7 +5053,7 @@ export async function startServer(options = {}) {
         const now = Date.now();
         const q = v.queue;
         // R161：惰性清理队首过期（exp 单调有序）；原 filter+slice 每次 O(队列长)
-        while (q.length && q[0].exp <= now) { queuedBytes = Math.max(0, queuedBytes - Buffer.byteLength(q[0].env, 'utf8')); q.shift(); }
+        while (q.length && q[0].exp <= now) { queuedBytes = Math.max(0, queuedBytes - Buffer.byteLength(q[0].env, 'utf8')); queuedCount = Math.max(0, queuedCount - 1); q.shift(); }
         const cand = q.slice(0, 50);
         if (!cand.length) {
           v.lastSeen = now;
@@ -4975,6 +5076,7 @@ export async function startServer(options = {}) {
         }
         v.lastSeen = now;
         q.splice(0, yi.length); // R161：yi 是 q 的连续前缀，直接删队首（原 includes 式 filter 是 O(n×m)）
+        queuedCount = Math.max(0, queuedCount - yi.length);
         queuedBytes = Math.max(0, queuedBytes - outBytes);
         // R135g：附加内容与信封同序返回（无附加 = null），WArmy 客户端据此渲染提示消息
         return reply(200, { ok: true, envelopes: yi.map((x) => x.env), additions: yi.map((x) => x.addition || null) }, { delivered: yi.length, bytesOut: outBytes });
@@ -5014,20 +5116,14 @@ export async function startServer(options = {}) {
         // R135g：按该请求凭据的附加内容配置选一条（未配置/库空 = null，转出时补密封标记）
         const addition = pickAddition(c);
         if (addition) auditAppend(msgId, addition);
+        const reserved = reserveGate(c, bytes, at);
+        if (!reserved.ok) return fail(reserved.code, reserved.error, { scope: reserved.scope, limit: reserved.limit, used: reserved.used });
+        reservation = reserved.reservation;
         const local = enqueueLocal(to, env, at, addition);
         if (local.ok) {
-          const g = gate(c, bytes, at);
-          if (!g.ok) {
-            const y = ren.get(to);
-            if (y) y.queue = y.queue.filter((x) => x.id !== local.id);
-            queuedBytes = Math.max(0, queuedBytes - (local.bytesIn || 0));
-            return fail(g.code, g.error, { scope: g.scope, limit: g.limit, used: g.used });
-          }
           const note = noteMessage(msgId, expand.instanceId);
           if (!note.ok) {
-            const y = ren.get(to);
-            if (y) y.queue = y.queue.filter((x) => x.id !== local.id);
-            queuedBytes = Math.max(0, queuedBytes - (local.bytesIn || 0));
+            removeQueuedById(to, local.id);
             return fail(409, note.reason === 'blacklisted' ? 'message-blacklisted' : 'duplicate-message', { reason: note.detail || note.reason, count: note.count });
           }
           return reply(200, { ...local.body, msgId }, { bytesIn: local.bytesIn, relayed: 1 });
@@ -5099,7 +5195,7 @@ export async function startServer(options = {}) {
   }
   const httpSrv = http.createServer(requestListener);
   const httpsSrv = tlsInfo
-    ? https.createServer({ key: tlsInfo.keyPem, cert: tlsInfo.certPem, minVersion: 'TLSv1.2', ticketKeys, sessionTimeout: 3600 }, requestListener)
+    ? https.createServer({ key: tlsInfo.keyPem, cert: tlsInfo.certPem, minVersion: 'TLSv1.2', handshakeTimeout: 10_000, ticketKeys, sessionTimeout: 3600 }, requestListener)
     : null;
   // R135f：keep-alive 超时调大（Node 默认 5s 与管理页 5s 轮询撞车 → 连接刚被关闭就被复用 → ECONNRESET → 管理页「端口读取失败: Failed to fetch」）
   for (const s of [httpSrv, httpsSrv]) {
@@ -5119,7 +5215,9 @@ export async function startServer(options = {}) {
   function makeSrv() {
     const srv = net.createServer((socket) => {
       socket.on('error', () => { /* 连接级错误不影响服务 */ });
+      socket.setTimeout(10_000, () => socket.destroy()); // 首字节慢连接（Slowloris）硬超时
       socket.once('data', (buf) => {
+        socket.setTimeout(0); // 首字节后交给 HTTP/TLS 自己的请求/握手超时
         if (!buf || !buf.length) { socket.destroy(); return; }
         socket.pause();
         socket.unshift(buf);

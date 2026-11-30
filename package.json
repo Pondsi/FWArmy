@@ -1,6 +1,6 @@
 {
   "name": "fwarmy",
-  "version": "0.7.36",
+  "version": "0.8.0",
   "private": true,
   "description": "FWArmy standalone relay/rendezvous server: presence + opaque envelope forwarding, no message storage, per-credential usage stats and limits, multi-FWArmy expand network.",
   "type": "module",
@@ -15,5 +15,8 @@
     "table": "node ctl.mjs table",
     "package": "node packaging/package.mjs",
     "build": "node build-sea.mjs"
+  },
+  "devDependencies": {
+    "resedit": "2.0.3"
   }
 }

@@ -337,7 +337,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
       <label class="f" title="检查更新的间隔（小时，1–168）" data-i18n="upd.interval">检查间隔（小时）<input id="updInterval" type="number" min="1" max="168" step="1"></label>
     </div>
     <div class="toolbar" style="margin-top:10px">
-      <button class="primary" id="updCheck" title="立即检查 GitHub Releases 是否有新版本" data-i18n="upd.checkBtn">检查更新</button>
+      <button class="primary" id="updCheck" title="立即检查 GitHub 与 Gitee Releases 是否有新版本" data-i18n="upd.checkBtn">检查更新</button>
       <button id="updInstall" title="下载新版本并替换重启（校验 SHA-256，失败自动回滚；队列非空时可能被拒绝）" data-i18n="upd.installBtn">下载并重启</button>
       <span class="muted" id="updMsg"></span>
     </div>
@@ -347,7 +347,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
     </div>
     <div class="hint" id="updHint"></div>
     <pre class="log" id="updNotes" style="max-height:260px" data-i18n="upd.notes">尚未检查更新。</pre>
-    <div class="hint" data-i18n="upd.link"><a id="updLink" target="_blank" rel="noopener" hidden>打开发布页</a></div>
+    <div class="hint"><a id="updLink" target="_blank" rel="noopener" data-i18n="upd.link" hidden>打开发布页</a></div>
   </div>
   <div class="panel">
     <h2 title="最近一次检查 / 安装记录" data-i18n="upd.record">更新记录</h2>
@@ -2003,7 +2003,7 @@ function renderUpdate() {
   else if (U.lastError) {
     // R153b：更新失败原因直接显示在「检测更新」右侧（网络问题给诊断提示）
     const why = /fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network/i.test(U.lastError)
-      ? '（网络问题：检查本机能否访问 GitHub 与 assets CDN，防火墙/代理是否拦截）'
+      ? '（网络问题：检查本机能否访问 GitHub / Gitee 及其下载 CDN，防火墙/代理是否拦截）'
       : '';
     msg = `更新失败：${U.lastError}${why}`;
   }
@@ -2014,14 +2014,14 @@ function renderUpdate() {
   setText('updNotes', (l.notes && String(l.notes).trim()) || (U.lastCheck ? _t('upd.notesEmpty') : _t('upd.notes')));
   const link = el('updLink');
   if (link) {
-    if (l.url && /^https:\/\/github\.com\/Pondsi\/FWArmy\/releases\//.test(l.url)) { link.hidden = false; link.href = l.url; }
+    if (l.url && /^https:\/\/(github\.com\/Pondsi\/FWArmy|gitee\.com\/pondsi\/FWArmy)\/releases\//.test(l.url)) { link.hidden = false; link.href = l.url; }
     else { link.hidden = true; link.removeAttribute('href'); }
   }
   const rows = [
     [_t('card.current'), 'v' + U.current],
     ['运行形态', U.singleFile ? _t('upd.single') : _t('upd.source')],
     ['平台', U.platform || '不支持'],
-    [_t('card.latest'), l.version ? ('v' + l.version + ' · ' + (l.tag || '')) : '—'],
+    [_t('card.latest'), l.version ? ('v' + l.version + ' · ' + (l.tag || '') + ' · ' + (l.source === 'gitee' ? 'Gitee' : 'GitHub')) : '—'],
     ['产物', a.name ? `${a.name}（${fmtBytes(a.size)}）` : '—'],
     ['SHA256', a.sha256 || '—'],
     ['发布页', l.url || '—'],
@@ -3032,7 +3032,7 @@ $('#updInstall').addEventListener('click', async () => {
     // R153b：失败原因显示在「检测更新」右侧（含网络诊断提示）
     if (um2) {
       const why = /fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network/i.test(m)
-        ? '（网络问题：检查本机能否访问 GitHub 与 assets CDN，防火墙/代理是否拦截）'
+        ? '（网络问题：检查本机能否访问 GitHub / Gitee 及其下载 CDN，防火墙/代理是否拦截）'
         : '';
       um2.textContent = `更新失败：${m}${why}`;
     }

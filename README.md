@@ -1,119 +1,143 @@
 # FWArmy
 
-**A self-hosted message relay for WArmy — single file, zero dependencies, private by default.**
+**A self-hosted, end-to-end-encrypted message relay for WArmy — single file, no runtime dependencies, private by default.**
 
-FWArmy is the optional server component of [WArmy](https://github.com/Pondsi/WArmy). It carries messages between WArmy clients when direct connectivity is not possible: clients register their presence, and the server holds short-lived queues and forwards messages to whoever is online.
+FWArmy is the optional server component of [WArmy](https://github.com/Pondsi/WArmy). When two WArmy clients cannot reach each other directly, FWArmy carries their encrypted envelopes through a small, auditable relay you host yourself.
 
-It is a **relay and rendezvous point — not a storage service**. Message content lives in memory for at most 30 seconds and is never written to disk. The only things persisted are credential hashes, counters, configuration, and message-identity hashes.
+It is a **relay and rendezvous point, not a storage service**. Message bodies stay in memory for at most 30 seconds and are never written to disk. Persisted state is limited to credential hashes, configuration, counters, message-identity hashes, and encrypted local secrets.
 
 [![Release](https://img.shields.io/github/v/release/Pondsi/FWArmy)](https://github.com/Pondsi/FWArmy/releases)
-[![License](https://img.shields.io/badge/license-MIT%20%2B%20attribution-blue)](./LICENSE)
+[![Gitee](https://img.shields.io/badge/mirror-Gitee-red)](https://gitee.com/pondsi/FWArmy)
+[![License](https://img.shields.io/badge/license-Pondsi%20Attribution-blue)](./LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-informational)](https://github.com/Pondsi/FWArmy/releases)
 [![UI locales](https://img.shields.io/badge/UI%20locales-27-success)](./说明.md)
 
----
+> 中文说明见 [说明.md](说明.md)。
 
-## Why it exists
+## Why FWArmy
 
-WArmy is a local-first workspace — but friends and colleagues are not always on the same LAN. FWArmy is the **opt-in** networking piece:
+WArmy is local-first, but friends and colleagues are not always on the same network. FWArmy is the opt-in networking piece:
 
-- **You host it, you own it.** Run it on an always-on machine at home or on a small cloud box. No third-party relay is involved in your conversations.
-- **Privacy is the default.** No analytics, no telemetry, no accounts, no cloud dependency. Only the data you host exists.
-- **Nothing to install.** The release binary embeds its own runtime — no Node.js, no admin rights, no paid certificates, on Windows, macOS, and Linux.
-- **Secure by construction.** End-to-end encrypted message payloads, TLS with certificate-fingerprint pinning, per-credential rate limits and quotas, replay protection, message-level blacklisting, and origin-signature verification on forwarded messages.
-- **Honest about limits.** It relays what it is told, holds it briefly, and says clearly when something is offline or refused.
+- **You host it, you own it.** Run it on an always-on machine at home or on a small cloud server. No third-party relay is involved.
+- **Private by default.** No analytics, telemetry, accounts, or cloud dependency.
+- **Nothing to install.** Release binaries embed their own runtime. No Node.js, administrator rights, or paid certificate is required on Windows, macOS, or Linux.
+- **Encrypted end to end.** WArmy encrypts message payloads on the client. FWArmy only sees opaque ciphertext and never holds the keys.
+- **Explicit trust.** Cross-server forwarding requires configured credentials and pinned TLS fingerprints. Discovery is not authorization.
+- **Honest failure.** Offline recipients, rejected messages, expired credentials, and unavailable update sources are reported clearly.
 
 ## Quick start
 
-1. Download the latest release for your platform from the [releases page](https://github.com/Pondsi/FWArmy/releases) (or use the one-line installers below).
-2. Run the server — it opens its admin page automatically.
-3. In WArmy's server settings, fill in the relay's **address + credential**. The server creates credentials for you on its admin page.
+1. Download the latest release for your platform from [GitHub Releases](https://github.com/Pondsi/FWArmy/releases) or the [Gitee mirror](https://gitee.com/pondsi/FWArmy/releases).
+2. Run the server. It opens the local admin page automatically.
+3. In WArmy's server settings, enter the relay address and a credential created in the admin page.
 
-| Platform | One-line install |
-| --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` |
+| Platform | GitHub installer | Gitee installer |
+| --- | --- | --- |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/latest/download/install.sh \| sh` |
 
-A portable archive is also available for every release if you prefer to run it without an installer.
+Portable archives are also published on both sites.
 
-![Admin console (English UI) — credentials, usage, ports, expansion, updates](assets/readme-admin.png)
+![Admin console (English UI)](assets/readme-admin.png)
 
 ```
-  WArmy A ── register / heartbeat / poll ──►  FWArmy  ◄── relay (queue + forward) ── WArmy B
+WArmy A ── register / heartbeat / poll ──► FWArmy ◄── relay (queue + forward) ── WArmy B
 ```
 
 ## Requirements
 
-- **OS:** Windows 10/11 x64 · macOS (Intel or Apple Silicon) · Linux x64.
-- **Runtime:** none. The release binary embeds its own runtime; there are no native modules and nothing is downloaded at install time.
-- **Network:** a reachable address is enough — public IP, a cloud box, or a home machine you can reach. A DNS name is convenient but not required.
+- **OS:** Windows 10/11 x64, macOS (Intel or Apple Silicon), Linux x64.
+- **Runtime:** none for release binaries.
+- **Network:** one reachable address. A public IP, cloud server, or home network with port forwarding all work.
+- **Optional build tools:** Node.js 24, pinned build dependencies in `package-lock.json`.
 
 ## What it does
 
-- **Presence.** Clients register, send heartbeats, and leave explicitly; the server knows who is online and answers lookup queries.
-- **Queued delivery.** A message to an online recipient is queued (up to a per-recipient limit) and picked up by the recipient's next poll. Queues are in-memory with a 30-second TTL.
-- **Forwarding.** If a message cannot be delivered locally, the server may forward it to another trusted relay — always through configured credentials and pinned TLS fingerprints, never blindly.
-- **Fair use.** Every credential has its own speed limits and quota budgets (per minute / day / month / year, in requests and bytes).
-- **Built-in shared credentials.** Two public credentials ship with every install so clients can reach the server out of the box; you can disable them and create your own.
-- **Automatic updates.** Check, download, verify (SHA-256), and restart from the admin page — or set a policy for unattended updates.
+- **Presence:** registration, heartbeat, explicit leave, and online lookup.
+- **Queued delivery:** bounded in-memory queues with a 30-second TTL; recipients collect envelopes by polling.
+- **Trusted forwarding:** offline messages may be forwarded to configured peers, in order, with a bounded attempt budget.
+- **Fair use:** per-credential rate limits and request/byte quotas by minute, day, month, and year.
+- **Built-in shared credentials:** public credentials are included for out-of-the-box connectivity. They can be disabled or deleted; deletion is remembered.
+- **DHT discovery:** peers locate each other without a central directory. DHT never replaces credential or TLS-pin verification.
+- **Automatic updates:** check, download, verify, stage, restart, and roll back from the admin page.
+- **Dual-source updates:** GitHub and Gitee are checked in parallel. One working source is enough; two failures show both reasons; the higher valid SemVer wins.
+- **Scheduled restart:** optional interval or exact next-restart time, with health-checked handover and fallback.
+- **Configuration portability:** export/import a single `.nm` file; local TLS identity, ports, and language can be preserved.
 
 ## The admin page
 
-The built-in web console (27 UI languages) covers:
+The built-in console supports 27 UI languages and covers:
 
-- **Credentials** — create, rename, limit, pause, or delete; usage counters per credential.
-- **Ports** — manage the listening ports (relay, expansion, admin entry) and see their live status.
-- **Expansion** — connect several relays into a network; messages find their way between servers. Two built-in public peers (dht2.numumu.com / dht.numumu.com, port 58588, fingerprint-pinned and pre-trusted) ship with every install.
-- **Status** — public IP (IPv4/IPv6), online users, queued messages, throughput, uptime.
-- **Updates** — check and install new versions with a progress bar.
-- **Auto restart** — schedule periodic restarts (interval in hours, up to 100,000 h) with an optional exact next-restart time; after each restart the next time is recomputed from the interval.
-- **Export / import** — back up or move the whole configuration as a single file.
-
-Ports page (English UI):
+- **Credentials:** create, rename, limit, pause, revoke, delete, and inspect usage.
+- **Ports:** TCP/UDP listeners, live status, pause/resume, and explicit conflict handling.
+- **Expansion:** trusted peer credentials, pinned fingerprints, DHT anchors, and advertised addresses.
+- **Status:** public IPv4/IPv6, online users, queued messages, throughput, uptime, and tray state.
+- **Updates:** dual-source status, selected source, progress, verification, and installation.
+- **Auto restart:** interval, approximate duration, next restart, and health-checked handover.
+- **Export/import:** configuration backup and migration.
 
 ![Port management (English UI)](assets/readme-ports-en.png)
 
+## Update rules
+
+FWArmy treats update metadata as untrusted input:
+
+1. Query GitHub and Gitee in parallel with timeouts and bounded redirects.
+2. Ignore drafts, prereleases, malformed SemVer, and releases without the current platform artifact.
+3. If exactly one source works, use it silently.
+4. If both fail, show `GitHub: <reason>; Gitee: <reason>` and keep the current version.
+5. If both succeed with different versions, keep only the higher SemVer and discard the lower release's notes and assets.
+6. If both advertise the same version with conflicting artifact names, sizes, or hashes, stop and report a source conflict.
+7. Download with a hard byte ceiling, verify size and SHA-256, inspect archive entry types, reject links/devices/path traversal, then stage atomically.
+8. Restart only after queue drain; health-check product, version, and data-directory identity. Roll back if the new process is unhealthy.
+
+Release assets currently carry SHA-256 checksums from the same release infrastructure. **Independent manifest signing is not implemented yet**; dual-source agreement reduces single-source risk but is not a substitute for a signing key held outside the release infrastructure.
+
 ## Security model
 
-- **End-to-end encrypted content.** WArmy clients encrypt message payloads before they ever reach the relay (X25519 + HKDF + AES-256-GCM envelopes). The server only handles an **opaque ciphertext** (`envelope`). It has no keys and **cannot read message content**. Even if the relay (or the path to it) is hijacked or compromised, the protected message body does not become readable — an attacker would only see metadata such as who talked to whom and when.
-- **Transport.** TLS with a self-signed certificate by default; clients pin the certificate fingerprint, so a swapped certificate is refused before any credential is sent.
-- **Authentication.** Bearer credentials; only their SHA-256 hashes are stored. Credential plaintext is shown once at creation and never written to disk in clear text.
-- **Abuse control.** Rate limits, quotas, connection caps, request timeouts, and per-origin throttling for unauthenticated traffic.
-- **Replay protection.** A message identity may pass at most twice within 24 hours; a third occurrence is dropped and blacklisted by message identity. Blacklists survive restarts.
-- **Anti-forgery.** Forwarded messages carry an Ed25519 origin signature over a canonical string that includes the envelope hash; tampering breaks the chain at the next hop.
-- **Short-lived memory only.** Queues live in process memory with a 30-second TTL and are never written to disk; logs omit message bodies and credential plaintext.
-- **Admin plane isolation.** The admin API accepts loopback only (IP + Host + Origin checks) and is not meant to be published to the internet.
-- **Discovery ≠ authorization.** DHT only helps locate peers; actual forwarding always requires configured mutual trust (expand credentials + pinned TLS fingerprints).
-- **Plaintext guard.** Non-loopback plaintext HTTP is refused with a TLS-required response unless explicitly allowed.
-- **Secrets at rest.** Outbound expand credentials and identity private keys are encrypted on disk (AES-256-GCM) under the local secret key.
+- **End-to-end encrypted content.** WArmy encrypts payloads with X25519 + HKDF + AES-256-GCM before sending. FWArmy handles only opaque ciphertext and cannot read message bodies, even if the relay is compromised.
+- **Transport:** TLS 1.2+ with self-signed certificates by default and certificate-fingerprint pinning. Hostname/CA verification remains enabled where applicable; pin checks do not disable identity checks.
+- **Authentication:** bearer credentials; only SHA-256 hashes are stored. Plaintext is shown once at creation.
+- **Abuse control:** per-credential quotas with in-flight reservation, connection caps, request/header/handshake timeouts, first-byte Slowloris protection, and a global in-flight body budget.
+- **Replay protection:** a message identity may pass at most twice within 24 hours; later occurrences are dropped and blacklisted by message identity.
+- **Anti-forgery:** forwarded messages carry an Ed25519 origin signature over canonical fields. A source public key is pinned only after its signature verifies.
+- **Discovery integrity:** DHT query results must match the requested fingerprint; client-locator records must bind the advertised relay to the record signer.
+- **Admin isolation:** loopback-only IP, Host, Origin, and Fetch Metadata checks. Do not expose the admin port to the internet.
+- **Secrets at rest:** outbound expand credentials and identity private keys are encrypted with AES-256-GCM under the local secret key.
+- **No message logging:** logs omit bodies, credential plaintext, and query strings; public health output omits local certificate paths.
 
-## Under the hood
+## Performance and resource bounds
 
-- A single self-contained executable embeds the runtime, the admin page, and the help files.
-- No native modules, no install-time downloads, no telemetry endpoints.
-- The data directory holds only configuration, credential hashes, counters, and message-identity hashes.
-- The relay runs one process, is event-driven, and is designed to stay responsive under heavy load (O(1) hot paths, bounded queues and logs, connection caps).
+FWArmy is a single event-driven process designed to stay responsive under large credential and presence sets:
+
+- O(1) credential-hash lookup for inbound expand authentication.
+- Incremental global counters, queue counts, and queue-byte accounting.
+- Cached credential ordering; pagination no longer re-sorts the full credential set on every request.
+- Coalesced DHT publishes per target, preventing registration bursts from creating overlapping RPC storms.
+- Exact 60-second DHT per-source windows with a global source-table cap.
+- Bounded queues, logs, request bodies, connections, and update downloads.
+
+A local 100,000-credential benchmark measured credential pagination at roughly **8 ms median / 15 ms p95** after the 0.8.0 changes (previously about 74 ms / 100 ms in the same harness), while relay and event-loop latency remained in the same range. These are local synthetic measurements, not a guarantee for every network or hardware profile.
 
 ## FAQ
 
-- **Do I need a public IP?** A reachable address is enough. Behind NAT, port forwarding or a cloud box both work.
-- **Is traffic encrypted?** Yes — two layers: client-side end-to-end encryption of message content, plus TLS with certificate-fingerprint pinning on the wire. Non-loopback plaintext is refused unless explicitly allowed.
-- **Can FWArmy see my messages?** No. WArmy encrypts payloads before sending; the relay only handles opaque ciphertext and has no keys. Even if the server is hijacked, message content is not exposed.
-- **Does it store my messages?** No. Content lives in memory for at most 30 seconds; nothing about message content is written to disk.
-- **How is this different from a hosted relay?** No third party is involved. You host the single file, you own the data directory, and nothing leaves your machine except what you send.
-- **What if a recipient is offline?** The sender gets an honest "offline" answer; nothing is silently queued on disk or retried later.
+**Can FWArmy read my messages?** No. WArmy encrypts payloads before sending; the relay has no decryption keys.
 
-## Contributing
+**Does FWArmy store messages?** No. Envelopes live in memory for at most 30 seconds and are never written to disk.
 
-Bug reports and feature requests are welcome via [Issues](https://github.com/Pondsi/FWArmy/issues). Keep reports focused: platform, version, and what you observed. There is no CLA and no contributor license required — the [LICENSE](./LICENSE) applies to all contributions.
+**What happens if the recipient is offline?** The sender receives an honest offline/refused result after bounded forwarding attempts. Nothing is silently queued on disk.
 
-## Status and honesty
+**What happens if one update mirror is down?** The other source is used silently. If both are down, the admin page shows both reasons.
 
-Core workflows are verified on Windows, macOS, and Linux release builds. This project does not claim to be "unhackable": the goal is narrower and testable — **private by default, explicit before sending, honest when a boundary is hit.**
+**Will updates delete my configuration?** No. Updates replace program files and approved companion files; the data directory is preserved. In-memory queues are cleared during restart.
+
+**Is this production-ready?** It is designed for self-hosted production use and is continuously tested, but no software is "unhackable." Review the security model, keep the host patched, and do not expose the admin plane.
 
 ## Documentation and license
 
-- [说明.md](./说明.md): 完整中文使用手册（安装、配置、管理、扩网、常见问题）。
-- [LICENSE](./LICENSE): MIT with mandatory attribution to **Pondsi** and a link to the original repository — required for the original code, modified versions, and code snippets, for both personal use and distribution.
-- [SPONSORS.md](./SPONSORS.md): support the project.
-- [Issues](https://github.com/Pondsi/FWArmy/issues): bug reports and feature requests.
+- [说明.md](说明.md): complete Chinese manual.
+- [LICENSE](LICENSE): **Pondsi Attribution License** — commercial use, modification, and distribution are allowed; the only condition is visible attribution to **Pondsi**.
+- [SPONSORS.md](SPONSORS.md): support the project.
+- [GitHub Issues](https://github.com/Pondsi/FWArmy/issues): bug reports and feature requests.
+
+Author: Pondsi · https://github.com/Pondsi/FWArmy · https://gitee.com/pondsi/FWArmy
