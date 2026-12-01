@@ -19,7 +19,7 @@ It is a **relay and rendezvous point, not a storage service**. Message bodies st
 WArmy is local-first, but friends and colleagues are not always on the same network. FWArmy is the opt-in networking piece:
 
 - **You host it, you own it.** Run it on an always-on machine at home or on a small cloud server. No third-party relay is involved.
-- **Private by default.** No analytics, telemetry, accounts, or cloud dependency.
+- **Private by default.** No analytics, telemetry, or accounts. Optional update checks contact GitHub/Gitee, and public-IP detection contacts public lookup endpoints.
 - **Nothing to install.** Release binaries embed their own runtime. No Node.js, administrator rights, or paid certificate is required on Windows, macOS, or Linux.
 - **Encrypted end to end.** WArmy encrypts message payloads on the client. FWArmy only sees opaque ciphertext and never holds the keys.
 - **Explicit trust.** Cross-server forwarding requires configured credentials and pinned TLS fingerprints. Discovery is not authorization.
@@ -29,12 +29,12 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 1. Download the latest release for your platform from [GitHub Releases](https://github.com/Pondsi/FWArmy/releases) or the [Gitee mirror](https://gitee.com/pondsi/FWArmy/releases).
 2. Run the server. It opens the local admin page automatically.
-3. In WArmy's server settings, enter the relay address and a credential created in the admin page.
+3. Configure your protocol-compatible client with the relay address, a credential created in the admin page, and the TLS fingerprint. WArmy-side integration is tracked separately.
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/latest/download/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.1/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.1/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -62,7 +62,7 @@ WArmy A ── register / heartbeat / poll ──► FWArmy ◄── relay (que
 - **Automatic updates:** check, download, verify, stage, restart, and roll back from the admin page.
 - **Dual-source updates:** GitHub and Gitee are checked in parallel. One working source is enough; two failures show both reasons; the higher valid SemVer wins.
 - **Scheduled restart:** optional interval or exact next-restart time, with health-checked handover and fallback.
-- **Configuration portability:** export/import a single `.nm` file; local TLS identity, ports, and language can be preserved.
+- **Configuration portability:** export/import a single `.nm` file with credentials, expansion settings, security state, ports, and language. TLS private keys and user certificates are deliberately excluded.
 
 ## The admin page
 
@@ -84,19 +84,19 @@ FWArmy treats update metadata as untrusted input:
 
 1. Query GitHub and Gitee in parallel with timeouts and bounded redirects.
 2. Ignore drafts, prereleases, malformed SemVer, and releases without the current platform artifact.
-3. If exactly one source works, use it silently.
+3. If exactly one source works, use it silently. If both advertise the same version, keep the other source as a download fallback.
 4. If both fail, show `GitHub: <reason>; Gitee: <reason>` and keep the current version.
 5. If both succeed with different versions, keep only the higher SemVer and discard the lower release's notes and assets.
 6. If both advertise the same version with conflicting artifact names, sizes, or hashes, stop and report a source conflict.
 7. Download with a hard byte ceiling, verify size and SHA-256, inspect archive entry types, reject links/devices/path traversal, then stage atomically.
-8. Restart only after queue drain; health-check product, version, and data-directory identity. Roll back if the new process is unhealthy.
+8. Restart only after queue drain; health-check product, version, and data-directory identity. Roll back the binary and approved companion files if the new process is unhealthy.
 
 Release assets currently carry SHA-256 checksums from the same release infrastructure. **Independent manifest signing is not implemented yet**; dual-source agreement reduces single-source risk but is not a substitute for a signing key held outside the release infrastructure.
 
 ## Security model
 
 - **End-to-end encrypted content.** WArmy encrypts payloads with X25519 + HKDF + AES-256-GCM before sending. FWArmy handles only opaque ciphertext and cannot read message bodies, even if the relay is compromised.
-- **Transport:** TLS 1.2+ with self-signed certificates by default and certificate-fingerprint pinning. Hostname/CA verification remains enabled where applicable; pin checks do not disable identity checks.
+- **Transport:** TLS 1.2+ with self-signed certificates and fingerprint pinning by default. Pin mode verifies the certificate before sending credentials; user-cert mode uses system CA and hostname verification.
 - **Authentication:** bearer credentials; only SHA-256 hashes are stored. Plaintext is shown once at creation.
 - **Abuse control:** per-credential quotas with in-flight reservation, connection caps, request/header/handshake timeouts, first-byte Slowloris protection, and a global in-flight body budget.
 - **Replay protection:** a message identity may pass at most twice within 24 hours; later occurrences are dropped and blacklisted by message identity.
@@ -117,7 +117,7 @@ FWArmy is a single event-driven process designed to stay responsive under large 
 - Exact 60-second DHT per-source windows with a global source-table cap.
 - Bounded queues, logs, request bodies, connections, and update downloads.
 
-A local 100,000-credential benchmark measured credential pagination at roughly **8 ms median / 15 ms p95** after the 0.8.0 changes (previously about 74 ms / 100 ms in the same harness), while relay and event-loop latency remained in the same range. These are local synthetic measurements, not a guarantee for every network or hardware profile.
+A local 100,000-credential benchmark measured credential pagination at roughly **5 ms median / 6 ms p95**, admin statistics at **17 ms median / 40 ms p95**, and event-loop latency at **16.2 ms p95**. A five-minute soak increased RSS by about **37 MiB**. These are local synthetic measurements, not a guarantee for every network or hardware profile.
 
 ## FAQ
 

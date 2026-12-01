@@ -84,7 +84,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.0';
+export const VERSION = '0.8.1';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -114,6 +114,8 @@ export const MAX_ROUTE = 128;
 const MAX_REPLAY_ENTRIES = 50_000;
 const MAX_BLACKLIST_ENTRIES = 50_000;
 const MAX_ORIGIN_ENTRIES = 10_000;
+const MAX_EXPAND_SOURCES = 5_000;
+const MAX_UNAUTH_IPS = 20_000;
 /** 一条消息每次请求最多试 3 个上游，避免“一个请求放大成 N 次外呼”。 */
 const MAX_FORWARD_PEERS = 3;
 const MAX_MSG_ID = 128;
@@ -233,12 +235,25 @@ const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 /** Buffer/字符串 → sha256 hex（哈希链审计用）。 */
 const sha256Hex = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const b64u = (b) => b.toString('base64url');
+const dict = () => Object.create(null);
 const pad2 = (n) => String(n).padStart(2, '0');
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 const monthKey = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
 const yearKey = (d = new Date()) => String(d.getFullYear());
 const minuteKey = (d = new Date()) => `${dayKey(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** 60 秒对象窗口推进：只遍历实际存在的桶，避免长时间空闲后逐秒补账造成事件循环尖峰。 */
+export function advanceObjectWindow(window, sec) {
+  if (sec <= window.newest) return;
+  const cutoff = sec - 59;
+  for (const [bucketSec, value] of window.buckets) {
+    if (bucketSec >= cutoff) continue;
+    window.sum.r -= value.r;
+    window.sum.b -= value.b;
+    window.buckets.delete(bucketSec);
+  }
+  window.newest = sec;
+}
 const lookup = promisify(dns.lookup);
 const isIp = (h) => net.isIP(String(h || '')) !== 0;
 const isPrivateIpv4 = (h) => {
@@ -714,7 +729,7 @@ function emptyExpand() {
     identity: { pub: '', priv: '' },
     inbound: [],
     outbound: [],
-    stats: { inbound: emptySide(), outbound: emptySide(), perOutbound: {}, perSource: {}, perInbound: {} },
+    stats: { inbound: emptySide(), outbound: emptySide(), perOutbound: dict(), perSource: dict(), perInbound: dict() },
   };
 }
 function normInbound(raw) {
@@ -1715,6 +1730,11 @@ export async function startServer(options = {}) {
       log('WARN', 'expand.json 损坏，按空表启动（原文件已改名保留）');
     }
   }
+  let expandSourceCount = Object.keys(expand.stats.perSource).length;
+  if (expandSourceCount > MAX_EXPAND_SOURCES) {
+    pruneMapSize(expand.stats.perSource, MAX_EXPAND_SOURCES);
+    expandSourceCount = MAX_EXPAND_SOURCES;
+  }
   let tlsInfo = null;
   let expandDirty = false;
   let expandTimer = null;
@@ -1826,8 +1846,16 @@ export async function startServer(options = {}) {
     const root = side === 'inbound' ? expand.stats.inbound : expand.stats.outbound;
     const map = side === 'inbound' ? expand.stats.perSource : expand.stats.perOutbound;
     const k = String(key || 'unknown').slice(0, 80);
-    const item = map[k] || (map[k] = emptySide());
-    const maps = [root, item];
+    let item = Object.hasOwn(map, k) ? map[k] : null;
+    if (!item && side === 'inbound') {
+      if (expandSourceCount < MAX_EXPAND_SOURCES) {
+        item = map[k] = emptySide();
+        expandSourceCount++;
+      }
+    } else if (!item) {
+      item = map[k] = emptySide();
+    }
+    const maps = item ? [root, item] : [root];
     if (side === 'inbound' && credId) maps.push(expand.stats.perInbound[credId] || (expand.stats.perInbound[credId] = emptySide()));
     for (const s of maps) {
       aggAdd(s.total, delta);
@@ -1852,7 +1880,7 @@ export async function startServer(options = {}) {
   function expandView() {
     const perOutbound = {};
     for (const p of expand.outbound) perOutbound[p.id] = sideView(expand.stats.perOutbound[p.id] || emptySide());
-    const perSource = {};
+    const perSource = dict();
     for (const [k, s] of Object.entries(expand.stats.perSource)) perSource[k] = sideView(s);
     const inboundStats = sideView(expand.stats.inbound);
     const creds = expand.inbound.map((c) => ({
@@ -1941,7 +1969,7 @@ export async function startServer(options = {}) {
 
   /* ── 重放窗口 / 黑名单 / 来源公钥固定（security.json，同步落盘）── */
   function emptySecurity() {
-    return { v: 1, replay: {}, blacklist: {}, origins: {}, violations: { originMismatch: 0, signatureBad: 0, loop: 0, routeTooLong: 0, replayRejected: 0 }, lastInbound: { at: 0, from: '' } };
+    return { v: 1, replay: dict(), blacklist: dict(), origins: dict(), violations: { originMismatch: 0, signatureBad: 0, loop: 0, routeTooLong: 0, replayRejected: 0 }, lastInbound: { at: 0, from: '' } };
   }
   function normSecurity(raw) {
     const o = emptySecurity();
@@ -2675,19 +2703,12 @@ export async function startServer(options = {}) {
   }
 
   // ── 最近 60 秒速度（内存窗口，不落盘）──
-  const inboundRecent = new Map(); // 被扩网凭据 id → { newest, sum:{r,b}, buckets:Map(sec→{r,b}) }（R162 O(1) 滑动和）
-  function advanceInboundWindow(m, sec) {
-    for (let s = m.newest + 1; s <= sec; s++) {
-      const old = m.buckets.get(s - 60);
-      if (old) { m.sum.r -= old.r; m.sum.b -= old.b; m.buckets.delete(s - 60); }
-    }
-    m.newest = sec;
-  }
+  const inboundRecent = new Map(); // 被扩网凭据 id → { newest, sum:{r,b}, buckets:Map(sec→{r,b}) }（O(1) 滑动和）
   function inboundRateCheck(id, bytes, at = Date.now()) {
     const sec = Math.floor(at / 1000);
     let m = inboundRecent.get(id);
     if (!m) { m = { newest: sec, sum: { r: 0, b: 0 }, buckets: new Map() }; inboundRecent.set(id, m); }
-    if (sec > m.newest) advanceInboundWindow(m, sec);
+    advanceObjectWindow(m, sec);
     if (m.sum.r + 1 > INBOUND_RATE_PER_MIN || m.sum.b + bytes > INBOUND_BYTES_PER_MIN) return false;
     const cur = m.buckets.get(sec) || { r: 0, b: 0 };
     cur.r++; cur.b += bytes;
@@ -2699,7 +2720,7 @@ export async function startServer(options = {}) {
     const sec = Math.floor(at / 1000);
     const m = inboundRecent.get(id);
     if (!m) return { reqPerMin: 0, bytesPerMin: 0 };
-    if (sec > m.newest) advanceInboundWindow(m, sec);
+    advanceObjectWindow(m, sec);
     return { reqPerMin: m.sum.r, bytesPerMin: m.sum.b };
   }
   /** 被扩网凭据限额（R129）：速度/日/月/总次数与流量，缺省继承全局默认；只核预算不预扣（同 gate）。 */
@@ -2720,16 +2741,22 @@ export async function startServer(options = {}) {
     return { ok: true };
   }
   // 无凭据（未配对）来源按 IP 限速：直接丢弃 + 限速（防滥用 §9.1/§9.2）。
-  const unauthRecent = new Map(); // ip → { newest, sum, buckets:Map(sec→n) }（R162 O(1)）
+  const unauthRecent = new Map(); // ip → { newest, sum, buckets:Map(sec→n) }
   function unauthRateOk(ip, at = Date.now()) {
     if (!ip) return false;
     const sec = Math.floor(at / 1000);
     let m = unauthRecent.get(ip);
-    if (!m) { m = { newest: sec, sum: 0, buckets: new Map() }; unauthRecent.set(ip, m); }
+    if (!m) {
+      if (unauthRecent.size >= MAX_UNAUTH_IPS) return false;
+      m = { newest: sec, sum: 0, buckets: new Map() };
+      unauthRecent.set(ip, m);
+    }
     if (sec > m.newest) {
-      for (let s = m.newest + 1; s <= sec; s++) {
-        const old = m.buckets.get(s - 60);
-        if (old) { m.sum -= old; m.buckets.delete(s - 60); }
+      const cutoff = sec - 59;
+      for (const [bucketSec, count] of m.buckets) {
+        if (bucketSec >= cutoff) continue;
+        m.sum -= count;
+        m.buckets.delete(bucketSec);
       }
       m.newest = sec;
     }
@@ -2739,15 +2766,12 @@ export async function startServer(options = {}) {
     return true;
   }
   const recent = new Map(); // cid → Map(sec → {r,b})
+  const totalRecent = { newest: Math.floor(Date.now() / 1000), sum: { r: 0, b: 0 }, buckets: new Map() };
   /** R161：限速滑动窗口（Redis「主循环只做 O(1) 内存操作」实践）。
    * recent: Map<cid, { newest, sum:{r,b}, buckets:Map<sec,{r,b}> }> —— sum 为 60s 窗口内总和，
    * speedAdd 按秒推进窗口并扣减刚过期桶，speedFor 读 sum（O(1)）；时间回拨不推进窗口（sum 偏大=保守限速）。 */
   function advanceSpeedWindow(m, sec) {
-    for (let s = m.newest + 1; s <= sec; s++) {
-      const old = m.buckets.get(s - 60);
-      if (old) { m.sum.r -= old.r; m.sum.b -= old.b; m.buckets.delete(s - 60); }
-    }
-    m.newest = sec;
+    advanceObjectWindow(m, sec);
   }
   function speedAdd(cid, requests, bytes, now) {
     const sec = Math.floor(now / 1000);
@@ -2758,6 +2782,11 @@ export async function startServer(options = {}) {
     b.r += requests; b.b += bytes;
     m.buckets.set(sec, b);
     m.sum.r += requests; m.sum.b += bytes;
+    advanceObjectWindow(totalRecent, sec);
+    const total = totalRecent.buckets.get(sec) || { r: 0, b: 0 };
+    total.r += requests; total.b += bytes;
+    totalRecent.buckets.set(sec, total);
+    totalRecent.sum.r += requests; totalRecent.sum.b += bytes;
   }
   function speedFor(cid, at = Date.now()) {
     const now = Math.floor(at / 1000);
@@ -2767,10 +2796,8 @@ export async function startServer(options = {}) {
     return { reqPerMin: m.sum.r, bytesPerMin: m.sum.b };
   }
   function totalSpeed() {
-    const now = Math.floor(Date.now() / 1000);
-    let r = 0, b = 0;
-    for (const m of recent.values()) for (const [sec, v] of m.buckets) if (sec > now - 60) { r += v.r; b += v.b; }
-    return { reqPerMin: r, bytesPerMin: b };
+    advanceObjectWindow(totalRecent, Math.floor(Date.now() / 1000));
+    return { reqPerMin: totalRecent.sum.r, bytesPerMin: totalRecent.sum.b };
   }
   const pruneTimer = setInterval(() => {
     const cutoff = Math.floor(Date.now() / 1000) - 90;
@@ -3087,10 +3114,12 @@ export async function startServer(options = {}) {
     let j;
     try { j = await body(req, cfg.maxEnvelope + 8192); }
     catch { return send(res, 400, { ok: false, error: 'bad-json' }); }
-    // 读慢正文期间凭据可能被停用/删除/过期/端口失效：复核后才继续。
+    // 读慢正文期间凭据可能被停用/删除/过期/端口失效，或管理员暂停/开始更新：复核后才继续。
     if (cred.disabled || !expand.inbound.includes(cred) || (cred.expiresAt && now() > cred.expiresAt) || credPortUnavailable(cred)) {
       return send(res, 401, { ok: false, error: 'expand-credential-required' });
     }
+    if (!cfg.accepting) return send(res, 503, { ok: false, error: 'not-accepting', instanceId: expand.instanceId });
+    if (updateFreeze) return send(res, 503, { ok: false, error: 'updating', instanceId: expand.instanceId });
     const to = String(j.to || '').slice(0, 200);
     const env = String(j.envelope || '');
     const bytes = Buffer.byteLength(env, 'utf8');
@@ -3415,19 +3444,27 @@ export async function startServer(options = {}) {
         ok: !!raw.lastInstall.ok, error: String(raw.lastInstall.error || '').slice(0, 300),
       };
     }
-    if (raw.latest && typeof raw.latest === 'object') {
-      const a = raw.latest.asset && typeof raw.latest.asset === 'object' ? raw.latest.asset : null;
-      o.latest = {
-        version: String(raw.latest.version || ''), tag: String(raw.latest.tag || ''),
-        source: String(raw.latest.source || 'github'),
-        name: String(raw.latest.name || '').slice(0, 160), publishedAt: String(raw.latest.publishedAt || ''),
-        notes: String(raw.latest.notes || '').slice(0, 6000), url: String(raw.latest.url || ''),
-        sumsUrl: String(raw.latest.sumsUrl || ''),
+    const normReleaseShape = (r) => {
+      if (!r || typeof r !== 'object' || !parseSemver(r.version)) return null;
+      const a = r.asset && typeof r.asset === 'object' ? r.asset : null;
+      return {
+        version: String(r.version), tag: String(r.tag || ''),
+        source: r.source === 'gitee' ? 'gitee' : 'github',
+        name: String(r.name || '').slice(0, 160), publishedAt: String(r.publishedAt || ''),
+        notes: String(r.notes || '').slice(0, 6000), url: String(r.url || ''),
+        sumsUrl: String(r.sumsUrl || ''),
         asset: a ? {
           name: String(a.name || ''), size: Number(a.size) || 0, url: String(a.url || ''),
           sha256: String(a.sha256 || '').toLowerCase().replace(/^sha256:/, ''),
         } : null,
       };
+    };
+    if (raw.latest && typeof raw.latest === 'object') {
+      o.latest = normReleaseShape(raw.latest);
+      if (o.latest && Array.isArray(raw.latest.alternates)) {
+        o.latest.alternates = raw.latest.alternates.slice(0, 4).map(normReleaseShape)
+          .filter((r) => r && compareVersion(r.version, o.latest.version) === 0);
+      }
     }
     return o;
   }
@@ -3604,6 +3641,19 @@ export async function startServer(options = {}) {
       s.on('end', () => resolve(h.digest('hex')));
     });
   }
+  async function fetchVerifiedAsset(release, dest) {
+    await fetchToFile(release.asset.url, dest);
+    if (release.asset.size && fs.statSync(dest).size !== release.asset.size) throw new Error('size-mismatch');
+    let want = String(release.asset.sha256 || '').toLowerCase();
+    if (!want && release.sumsUrl) {
+      const sums = await fetchText(release.sumsUrl);
+      const line = String(sums).split(/\r?\n/).find((x) => x.trim().split(/\s+/)[1] === release.asset.name);
+      if (line) want = line.trim().split(/\s+/)[0].toLowerCase();
+    }
+    if (!want) throw new Error('sha256-missing');
+    const got = await hashFile(dest);
+    if (got !== want) throw new Error('sha256-mismatch');
+  }
   function runCommand(file, args, { timeoutMs = 120_000, maxOutput = 4 * 1024 * 1024 } = {}) {
     return new Promise((resolve, reject) => {
       const child = spawn(file, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -3775,21 +3825,29 @@ export async function startServer(options = {}) {
     try {
       fs.rmSync(work, { recursive: true, force: true });
       fs.mkdirSync(work, { recursive: true });
-      const archive = path.join(work, String(latest.asset.name).replace(/[\\/:*?"<>|]/g, '_'));
-      log('INFO', `更新：下载 ${latest.version} ${latest.asset.name}`);
-      upd.progress = { phase: 'download', pct: 2, got: 0, total: 0, detail: '连接下载…' };
-      await fetchToFile(latest.asset.url, archive);
-      upd.progress = { phase: 'verify', pct: 85, detail: '校验 SHA-256…' };
-      if (latest.asset.size && fs.statSync(archive).size !== latest.asset.size) throw new Error('size-mismatch');
-      let want = String(latest.asset.sha256 || '').toLowerCase();
-      if (!want && latest.sumsUrl) {
-        const sums = await fetchText(latest.sumsUrl);
-        const line = String(sums).split(/\r?\n/).find((x) => x.trim().split(/\s+/)[1] === latest.asset.name);
-        if (line) want = line.trim().split(/\s+/)[0].toLowerCase();
+      const candidates = [latest, ...(Array.isArray(latest.alternates) ? latest.alternates : [])]
+        .filter((r) => r && r.asset && r.asset.url && compareVersion(r.version, latest.version) === 0);
+      const failures = [];
+      let active = null;
+      let archive = '';
+      for (const candidate of candidates) {
+        const candidateArchive = path.join(work, String(candidate.asset.name).replace(/[\\/:*?"<>|]/g, '_'));
+        log('INFO', `更新：下载 ${candidate.version} ${candidate.asset.name}（${candidate.source === 'gitee' ? 'Gitee' : 'GitHub'}）`);
+        upd.progress = { phase: 'download', pct: 2, got: 0, total: 0, detail: '连接下载…' };
+        try {
+          await fetchVerifiedAsset(candidate, candidateArchive);
+          active = candidate;
+          archive = candidateArchive;
+          break;
+        } catch (e) {
+          failures.push(`${candidate.source === 'gitee' ? 'Gitee' : 'GitHub'}: ${String(e && e.message || e).slice(0, 160)}`);
+          try { fs.rmSync(candidateArchive, { force: true }); } catch { /* noop */ }
+        }
       }
-      if (!want) throw new Error('sha256-missing');
-      const got = await hashFile(archive);
-      if (got !== want) throw new Error('sha256-mismatch');
+      if (!active) throw new Error(failures.join('；') || 'download-failed');
+      upd.latest = active;
+      upd.progress = { phase: 'verify', pct: 85, detail: '校验 SHA-256…' };
+      saveUpdate();
       upd.progress = { phase: 'extract', pct: 90, detail: '解压安装包…' };
       const extract = path.join(work, 'extract');
       fs.mkdirSync(extract, { recursive: true });
@@ -3905,6 +3963,7 @@ export async function startServer(options = {}) {
     try { await close(); } catch { /* noop */ }
     sharedStateFrozen = true; // 交接后旧进程不再写 stats/expand/security/update
     releaseLock(); // 锁交接：新进程要拿同一数据目录的单实例锁，旧进程先放（F04/F07）
+    const companionBackups = new Map();
     let movedOld = false, movedNew = false, copyFallback = false;
     try {
       fs.renameSync(current, old); movedOld = true;
@@ -3941,6 +4000,9 @@ export async function startServer(options = {}) {
           if (!src) { log('WARN', `更新：归档中未找到伴随文件 ${f}（跳过）`); continue; }
           const dst = path.join(path.dirname(current), f);
           try {
+            let backup = null, existed = false;
+            try { backup = fs.readFileSync(dst); existed = true; } catch { /* 新文件 */ }
+            companionBackups.set(dst, { existed, backup });
             fs.mkdirSync(path.dirname(dst), { recursive: true });
             fs.copyFileSync(src, dst);
             log('INFO', `更新：同步伴随文件 ${f}`);
@@ -3986,6 +4048,12 @@ export async function startServer(options = {}) {
         }
         if (movedOld) { fs.renameSync(old, current); movedOld = false; }
       } catch { /* noop */ }
+      for (const [dst, saved] of companionBackups) {
+        try {
+          if (saved.existed) fs.writeFileSync(dst, saved.backup);
+          else fs.rmSync(dst, { force: true });
+        } catch (e) { log('WARN', `更新回滚：恢复伴随文件失败 ${path.basename(dst)}：${String(e && e.message || e).slice(0, 120)}`); }
+      }
       upd.lastError = 'restart-failed: ' + String(e && e.message || e).slice(0, 200);
       upd.lastInstall = { version: upd.latest ? upd.latest.version : '', at: Date.now(), ok: false, error: upd.lastError };
       saveUpdate();
@@ -5483,6 +5551,7 @@ export async function startServer(options = {}) {
     clearInterval(dhtRefreshTimer);
     if (statsTimer) clearTimeout(statsTimer);
     if (expandTimer) clearTimeout(expandTimer);
+    if (securityTimer) { clearTimeout(securityTimer); securityTimer = null; }
     await dhtStop();
     try { flushStats(true); } catch { /* noop */ }
     try { saveCreds(); } catch { /* noop */ }

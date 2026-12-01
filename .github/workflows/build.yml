@@ -48,6 +48,20 @@ jobs:
       - name: Install pinned build dependencies
         run: npm ci
 
+      - name: Validate source and packaging manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check server.mjs
+          node --check dht.mjs
+          node --check update-sources.mjs
+          node --check build-sea.mjs
+          node --check packaging/package.mjs
+          node --check packaging/files.mjs
+          node -e "import('./packaging/files.mjs').then(m => { for (const p of ['win-x64','macos-x64','macos-arm64','linux-x64']) { if (!m.packageFiles(p).length || !m.distFiles(p).length) process.exit(1); } })"
+          test -f sponsors/wxd.png
+          test -f sponsors/zfbd.png
+
       - name: Build single-file binary
         run: node build-sea.mjs
 

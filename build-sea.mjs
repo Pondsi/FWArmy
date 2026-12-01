@@ -21,6 +21,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { distFiles, SCREENSHOTS, SPONSOR_FILES } from './packaging/files.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const BUILD = path.join(ROOT, '.build');
@@ -30,6 +31,9 @@ const ESBUILD = 'esbuild@0.25.10';
 const POSTJECT = 'postject@1.0.0-alpha.6';
 const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 const EXE = process.platform === 'win32' ? 'FWArmy.exe' : 'FWArmy';
+const PLATFORM = process.platform === 'win32' ? 'win-x64'
+  : process.platform === 'darwin' ? 'macos-' + process.arch
+    : process.platform === 'linux' ? 'linux-x64' : '';
 
 const NPX = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 function run(cmd, args, opts = {}) {
@@ -126,19 +130,20 @@ if (process.platform === 'win32') {
 }
 
 console.log('[4/5] 组装便携目录（启动脚本/说明/文档）');
-const common = ['admin.html', 'README.md', 'LICENSE', 'SPONSORS.md', 'install.ps1', 'install.sh', 'FWArmy.command', 'FWArmy.desktop', 'help.html'];
-const docsList = ['说明.md'];
-const perPlatform = process.platform === 'win32'
-  ? ['start.bat', 'stop.bat', 'fwarmy-headless.bat', 'fwarmy-console.bat', 'fwarmy-tray.ps1']
-  : ['start.sh', 'stop.sh', 'fwarmy-headless.sh', 'fwarmy-console.sh',
-    ...(process.platform === 'darwin' ? ['FWArmy.command'] : ['FWArmy.desktop'])];
-for (const f of [...common, ...docsList, ...perPlatform]) {
+for (const f of distFiles(PLATFORM)) {
   const src = path.join(ROOT, f);
   if (!fs.existsSync(src)) continue;
   const dst = path.join(OUT, f);
   fs.mkdirSync(path.dirname(dst), { recursive: true });
   fs.copyFileSync(src, dst);
   if (process.platform !== 'win32' && (f.endsWith('.sh') || f.endsWith('.command'))) fs.chmodSync(dst, 0o755);
+}
+for (const f of SPONSOR_FILES) {
+  const src = path.join(ROOT, f);
+  if (!fs.existsSync(src)) continue;
+  const dst = path.join(OUT, f);
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  fs.copyFileSync(src, dst);
 }
 const logoSrc = path.join(ROOT, 'assets', 'logo.svg');
 if (fs.existsSync(logoSrc)) {
@@ -150,7 +155,7 @@ if (fs.existsSync(icoSrc)) {
   fs.mkdirSync(path.join(OUT, 'assets'), { recursive: true });
   fs.copyFileSync(icoSrc, path.join(OUT, 'assets', 'fwarmy.ico'));
 }
-for (const shot of ['readme-admin.png', 'readme-admin-zh.png', 'readme-ports-en.png', 'readme-ports-zh.png']) {
+for (const shot of SCREENSHOTS) {
   const src = path.join(ROOT, 'assets', shot);
   if (fs.existsSync(src)) { fs.mkdirSync(path.join(OUT, 'assets'), { recursive: true }); fs.copyFileSync(src, path.join(OUT, 'assets', shot)); }
 }

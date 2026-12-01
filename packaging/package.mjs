@@ -18,6 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { packageFiles, SCREENSHOTS, SPONSOR_FILES } from './files.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (name, def) => {
@@ -104,24 +105,7 @@ console.log(JSON.stringify({
 }));
 
 // ── 组装白名单 ────────────────────────────────────────────────────────
-const common = [
-  'README.md',
-  'LICENSE',
-  'SPONSORS.md',
-  'install.sh',
-  'install.ps1',
-  'BUILD-INFO.txt',
-];
-const docs = ['说明.md'];
-const byPlatform = {
-  'win-x64': ['FWArmy.exe', 'start.bat', 'stop.bat', 'fwarmy-headless.bat', 'fwarmy-console.bat', 'fwarmy-tray.ps1', 'set-folder-icon.bat', 'help.html'],
-  'macos-x64': ['FWArmy', 'FWArmy.command', 'start.sh', 'stop.sh', 'fwarmy-headless.sh', 'fwarmy-console.sh'],
-  'macos-arm64': ['FWArmy', 'FWArmy.command', 'start.sh', 'stop.sh', 'fwarmy-headless.sh', 'fwarmy-console.sh'],
-  'linux-x64': ['FWArmy', 'FWArmy.desktop', 'start.sh', 'stop.sh', 'fwarmy-headless.sh', 'fwarmy-console.sh'],
-};
-const required = [...common, ...byPlatform[PLATFORM]];
-const optional = [...docs]; // 文档随发行树而定：完整树有 docs/，精简源码树没有——缺省跳过而不是失败
-const files = [...required, ...optional];
+const files = packageFiles(PLATFORM);
 
 // 打包禁止携带的路径片段（staging 后再断言一次）
 const FORBIDDEN_NAME = /(^|[/\\])(data|server\.log|secret\.key|credentials\.json)$/i;
@@ -134,7 +118,6 @@ fs.mkdirSync(stage, { recursive: true });
 for (const f of files) {
   const src = path.join(DIST, f);
   if (!fs.existsSync(src)) {
-    if (optional.includes(f)) { console.warn('跳过缺失的可选文档：' + f); continue; }
     console.error('缺少文件：' + src);
     process.exit(1);
   }
@@ -151,8 +134,15 @@ fs.mkdirSync(path.join(stage, 'assets'), { recursive: true });
 fs.copyFileSync(logo, path.join(stage, 'assets', 'logo.svg'));
 const ico = path.join(DIST, 'assets', 'fwarmy.ico');
 if (fs.existsSync(ico)) fs.copyFileSync(ico, path.join(stage, 'assets', 'fwarmy.ico'));
+for (const f of SPONSOR_FILES) {
+  const src = path.join(DIST, f);
+  if (!fs.existsSync(src)) { console.error('缺少赞助图片：', src); process.exit(1); }
+  const dst = path.join(stage, f);
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  fs.copyFileSync(src, dst);
+}
 // README/说明.md 引用的界面截图（英文/中文）
-for (const shot of ['readme-admin.png', 'readme-admin-zh.png', 'readme-ports-en.png', 'readme-ports-zh.png']) {
+for (const shot of SCREENSHOTS) {
   const sp = path.join(DIST, 'assets', shot);
   if (!fs.existsSync(sp)) { console.error('缺少 README 截图：', sp); process.exit(1); }
   fs.copyFileSync(sp, path.join(stage, 'assets', shot));
@@ -197,8 +187,23 @@ const archive = path.join(OUT, NAME + (isWin ? '.zip' : '.tar.gz'));
 fs.rmSync(archive, { force: true });
 let r;
 if (isWin) {
-  const cmd = `Compress-Archive -Path '${stage.replace(/'/g, "''")}' -DestinationPath '${archive.replace(/'/g, "''")}' -Force`;
-  r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], { stdio: 'inherit' });
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    'Add-Type -AssemblyName System.IO.Compression',
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+    '$stage = $env:FWARMY_ZIP_STAGE; $archive = $env:FWARMY_ZIP_PATH; $name = $env:FWARMY_ZIP_NAME',
+    '$zip = [System.IO.Compression.ZipFile]::Open($archive, [System.IO.Compression.ZipArchiveMode]::Create)',
+    'try {',
+    '  Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object {',
+    "    $rel = $_.FullName.Substring($stage.Length).TrimStart([char[]]@('\\','/')).Replace('\\','/')",
+    "    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, ($name + '/' + $rel), [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null",
+    '  }',
+    '} finally { $zip.Dispose() }',
+  ].join('; ');
+  r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    stdio: 'inherit',
+    env: { ...process.env, FWARMY_ZIP_STAGE: stage, FWARMY_ZIP_PATH: archive, FWARMY_ZIP_NAME: NAME },
+  });
 } else {
   r = spawnSync('tar', ['-czf', archive, '-C', OUT, NAME], { stdio: 'inherit' });
 }

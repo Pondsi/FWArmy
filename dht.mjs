@@ -42,6 +42,7 @@ export const DHT_IP_RATE_MAX = 20_000;
 /** 存储上限：条目数与总字节（网络侧）；本机自发布（from=null）豁免 */
 export const MAX_STORE_KEYS = 512;
 export const MAX_STORE_BYTES = 4 * 1024 * 1024;
+export const MAX_SEQ_SEEN = 50_000;
 
 /* ────────────────────────────── 编解码 ────────────────────────────── */
 
@@ -676,7 +677,16 @@ export class DhtJieDian {
 
   learnSeen(keyHex, seq) {
     const cur = this.seqSeen.get(keyHex) ?? 0;
-    if (seq > cur) this.seqSeen.set(keyHex, seq);
+    if (seq > cur) {
+      if (cur === 0 && this.seqSeen.size >= MAX_SEQ_SEEN) {
+        for (const oldKey of this.seqSeen.keys()) {
+          if (this.store.has(oldKey)) continue;
+          this.seqSeen.delete(oldKey);
+          break;
+        }
+      }
+      this.seqSeen.set(keyHex, seq);
+    }
   }
 
   /** 接受一条记录（来自网络或本机）：防回滚，然后回调订阅者 */

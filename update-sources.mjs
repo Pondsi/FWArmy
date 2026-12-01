@@ -80,5 +80,6 @@ export function chooseUpdate(candidates) {
       throw e;
     }
   }
-  return top.release;
+  const alternates = same.slice(1).map((c) => c.release);
+  return { ...top.release, alternates };
 }
