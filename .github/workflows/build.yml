@@ -31,7 +31,7 @@ jobs:
           - os: macos-26-intel
             platform: macos-x64
             bin: FWArmy
-          - os: macos-15
+          - os: xcode-27
             platform: macos-arm64
             bin: FWArmy
           - os: ubuntu-latest
