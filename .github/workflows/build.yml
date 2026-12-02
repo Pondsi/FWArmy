@@ -21,123 +21,35 @@ concurrency:
 jobs:
   build:
     name: ${{ matrix.platform }}
+    uses: ./.github/workflows/build-platform.yml
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
             platform: win-x64
-            bin: FWArmy.exe
           - os: macos-26-intel
             platform: macos-x64
-            bin: FWArmy
           - os: xcode-27
             platform: macos-arm64
-            bin: FWArmy
           - os: ubuntu-latest
             platform: linux-x64
-            bin: FWArmy
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
+    with:
+      os: ${{ matrix.os }}
+      platform: ${{ matrix.platform }}
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.20.0'
-
-      - name: Install pinned build dependencies
-        run: npm ci
-
-      - name: Validate source and packaging manifest
-        shell: bash
-        run: |
-          set -euo pipefail
-          node --check server.mjs
-          node --check dht.mjs
-          node --check update-sources.mjs
-          node --check build-sea.mjs
-          node --check packaging/package.mjs
-          node --check packaging/files.mjs
-          node -e "import('./packaging/files.mjs').then(m => { for (const p of ['win-x64','macos-x64','macos-arm64','linux-x64']) { if (!m.packageFiles(p).length || !m.distFiles(p).length) process.exit(1); } })"
-          test -f sponsors/wxd.png
-          test -f sponsors/zfbd.png
-
-      - name: Build single-file binary
-        run: node build-sea.mjs
-
-      - name: macOS ad-hoc signature check
-        if: runner.os == 'macOS'
-        run: |
-          file dist/FWArmy
-          codesign --verify --strict --verbose=2 dist/FWArmy
-          # spctl rejects unsigned binaries as expected; log only, never fail the build on it.
-          spctl -a -vv dist/FWArmy || true
-
-      - name: Package
-        run: node packaging/package.mjs --platform=${{ matrix.platform }}
-
-      - name: Installer smoke (macOS/Linux)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd out
-          # package.mjs already wrote SHA256SUMS; regenerate one from the .sha256 files here for the installer smoke (must match the package)
-          cat *.sha256 > SHA256SUMS
-          TMPHOME="$RUNNER_TEMP/fwarmy-install-home"
-          TMPINST="$RUNNER_TEMP/fwarmy-install-dir"
-          rm -rf "$TMPHOME" "$TMPINST"
-          mkdir -p "$TMPHOME"
-          FWARMY_BASE="$PWD" FWARMY_HOME="$TMPINST" HOME="$TMPHOME" sh ../install.sh
-          test -x "$TMPINST/FWArmy"
-          "$TMPINST/FWArmy" --version
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            test -x "$TMPINST/FWArmy.command"
-            codesign --verify --strict --verbose=2 "$TMPINST/FWArmy"
-          else
-            test -f "$TMPHOME/.local/share/applications/fwarmy.desktop"
-            test -x "$TMPHOME/.local/bin/fwarmy"
-          fi
-          mkdir -p "$TMPINST/data"
-          echo keep > "$TMPINST/data/keep.txt"
-          FWARMY_BASE="$PWD" FWARMY_HOME="$TMPINST" HOME="$TMPHOME" sh ../install.sh >/dev/null
-          test -f "$TMPINST/data/keep.txt"
-
-      - name: Installer smoke (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Set-Location out
-          # package.mjs already wrote SHA256SUMS; regenerate one from the .sha256 files here for the installer smoke (must match the package)
-          Get-ChildItem *.sha256 | ForEach-Object { Get-Content $_.FullName } | Set-Content SHA256SUMS
-          $tmp = Join-Path $env:RUNNER_TEMP 'fwarmy-install'
-          Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
-          $env:FWARMY_BASE = (Get-Location).Path
-          $env:LOCALAPPDATA = $tmp
-          $env:FWARMY_SKIP_SHORTCUT = '1'
-          # R143：install.ps1 默认版本是 0.5.1，out 里只有当前版本 zip——必须显式传当前版本
-          $env:FWARMY_VERSION = (Get-Content '..\package.json' -Raw | ConvertFrom-Json).version
-          & ..\install.ps1
-          $exe = Join-Path $tmp 'FWArmy\FWArmy.exe'
-          $pSmoke = Start-Process -FilePath $exe -ArgumentList '--version' -Wait -PassThru
-          if ($pSmoke.ExitCode -ne 0) { throw 'installed exe --version failed' }
-          New-Item -ItemType Directory -Force (Join-Path $tmp 'FWArmy\data') | Out-Null
-          Set-Content (Join-Path $tmp 'FWArmy\data\keep.txt') 'keep'
-          & ..\install.ps1 | Out-Null
-          if (-not (Test-Path (Join-Path $tmp 'FWArmy\data\keep.txt'))) { throw 'upgrade lost data' }
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: FWArmy-${{ matrix.platform }}
-          path: |
-            out/*.zip
-            out/*.tar.gz
-            out/*.sha256
-            out/SHA256SUMS
-          if-no-files-found: error
-          retention-days: 14
+  # GitHub 托管的 macOS arm64 运行器会因容量不足出现「The job was not acquired by Runner of type
+  # hosted even after multiple attempts」并被直接取消（v0.8.1 与多次手工构建都发生过，与具体标签无关：
+  # macos-15 / macos-26 / xcode-27 都中过招）。主构建未全绿时，这里换一个 arm64 标签重跑同一平台，
+  # 产物同名覆盖上传，使单次运行具备自愈能力，不再需要人工去 Actions 页面重跑作业。
+  build-arm64-fallback:
+    name: macos-arm64 (fallback runner)
+    needs: build
+    if: ${{ always() && !cancelled() && needs.build.result != 'success' }}
+    uses: ./.github/workflows/build-platform.yml
+    with:
+      os: macos-15
+      platform: macos-arm64
 
   # Release publishing is wired up but off by default:
   #  - a tag push (v*) enters this job automatically and uploads to that tag's Release;
@@ -146,10 +58,14 @@ jobs:
   # the updater trusts only the GitHub Release asset digests - do not pretend a signing step exists.
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, build-arm64-fallback]
+    # 主构建或 arm64 兜底任一成功即进入本作业；能否真的发布由下面的「四平台齐全」硬门决定，
+    # 缺任一平台就在上传前失败，绝不发布残缺 Release。
     if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+      always() && !cancelled() &&
+      (needs.build.result == 'success' || needs.build-arm64-fallback.result == 'success') &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release == true))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -173,6 +89,25 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Verify all four platform packages are present
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== downloaded artifacts ==='
+          find release-assets -type f | sort
+          missing=0
+          for p in win-x64 macos-x64 macos-arm64 linux-x64; do
+            if ! find release-assets -type f \( -name '*.zip' -o -name '*.tar.gz' \) -name "*${p}*" | grep -q .; then
+              echo "MISSING platform package: ${p}" >&2
+              missing=1
+            fi
+          done
+          if [ "$missing" != "0" ]; then
+            echo 'refusing to publish an incomplete release - rerun the failed/cancelled job(s), then re-run this job' >&2
+            exit 1
+          fi
+          echo 'all four platform packages present'
 
       - name: Assemble release assets + SHA256SUMS
         shell: bash

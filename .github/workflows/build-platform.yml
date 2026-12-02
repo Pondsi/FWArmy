@@ -1,0 +1,125 @@
+name: FWArmy platform build (reusable)
+
+# 被 build.yml 调用：单个平台的构建 + 打包 + 安装脚本冒烟 + 产物上传。
+# 抽成可复用工作流，是为了让 macOS arm64 的「换运行器重试」不必复制整段步骤（避免两处漂移）。
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: 'GitHub runner label'
+        required: true
+        type: string
+      platform:
+        description: 'win-x64 | macos-x64 | macos-arm64 | linux-x64'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ inputs.platform }} on ${{ inputs.os }}
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.20.0'
+
+      - name: Install pinned build dependencies
+        run: npm ci
+
+      - name: Validate source and packaging manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check server.mjs
+          node --check dht.mjs
+          node --check update-sources.mjs
+          node --check build-sea.mjs
+          node --check packaging/package.mjs
+          node --check packaging/files.mjs
+          node -e "import('./packaging/files.mjs').then(m => { for (const p of ['win-x64','macos-x64','macos-arm64','linux-x64']) { if (!m.packageFiles(p).length || !m.distFiles(p).length) process.exit(1); } })"
+          test -f sponsors/wxd.png
+          test -f sponsors/zfbd.png
+
+      - name: Build single-file binary
+        run: node build-sea.mjs
+
+      - name: macOS ad-hoc signature check
+        if: runner.os == 'macOS'
+        run: |
+          file dist/FWArmy
+          codesign --verify --strict --verbose=2 dist/FWArmy
+          # spctl rejects unsigned binaries as expected; log only, never fail the build on it.
+          spctl -a -vv dist/FWArmy || true
+
+      - name: Package
+        run: node packaging/package.mjs --platform=${{ inputs.platform }}
+
+      - name: Installer smoke (macOS/Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd out
+          # package.mjs already wrote SHA256SUMS; regenerate one from the .sha256 files here for the installer smoke (must match the package)
+          cat *.sha256 > SHA256SUMS
+          TMPHOME="$RUNNER_TEMP/fwarmy-install-home"
+          TMPINST="$RUNNER_TEMP/fwarmy-install-dir"
+          rm -rf "$TMPHOME" "$TMPINST"
+          mkdir -p "$TMPHOME"
+          FWARMY_BASE="$PWD" FWARMY_HOME="$TMPINST" HOME="$TMPHOME" sh ../install.sh
+          test -x "$TMPINST/FWArmy"
+          "$TMPINST/FWArmy" --version
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            test -x "$TMPINST/FWArmy.command"
+            codesign --verify --strict --verbose=2 "$TMPINST/FWArmy"
+          else
+            test -f "$TMPHOME/.local/share/applications/fwarmy.desktop"
+            test -x "$TMPHOME/.local/bin/fwarmy"
+          fi
+          mkdir -p "$TMPINST/data"
+          echo keep > "$TMPINST/data/keep.txt"
+          FWARMY_BASE="$PWD" FWARMY_HOME="$TMPINST" HOME="$TMPHOME" sh ../install.sh >/dev/null
+          test -f "$TMPINST/data/keep.txt"
+
+      - name: Installer smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location out
+          # package.mjs already wrote SHA256SUMS; regenerate one from the .sha256 files here for the installer smoke (must match the package)
+          Get-ChildItem *.sha256 | ForEach-Object { Get-Content $_.FullName } | Set-Content SHA256SUMS
+          $tmp = Join-Path $env:RUNNER_TEMP 'fwarmy-install'
+          Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+          $env:FWARMY_BASE = (Get-Location).Path
+          $env:LOCALAPPDATA = $tmp
+          $env:FWARMY_SKIP_SHORTCUT = '1'
+          # R143：install.ps1 默认版本是 0.5.1，out 里只有当前版本 zip——必须显式传当前版本
+          $env:FWARMY_VERSION = (Get-Content '..\package.json' -Raw | ConvertFrom-Json).version
+          & ..\install.ps1
+          $exe = Join-Path $tmp 'FWArmy\FWArmy.exe'
+          $pSmoke = Start-Process -FilePath $exe -ArgumentList '--version' -Wait -PassThru
+          if ($pSmoke.ExitCode -ne 0) { throw 'installed exe --version failed' }
+          New-Item -ItemType Directory -Force (Join-Path $tmp 'FWArmy\data') | Out-Null
+          Set-Content (Join-Path $tmp 'FWArmy\data\keep.txt') 'keep'
+          & ..\install.ps1 | Out-Null
+          if (-not (Test-Path (Join-Path $tmp 'FWArmy\data\keep.txt'))) { throw 'upgrade lost data' }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FWArmy-${{ inputs.platform }}
+          path: |
+            out/*.zip
+            out/*.tar.gz
+            out/*.sha256
+            out/SHA256SUMS
+          if-no-files-found: error
+          # 重试作业会上传同名产物（换运行器重跑同一平台），必须允许覆盖而不是报错
+          overwrite: true
+          retention-days: 14
