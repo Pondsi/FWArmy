@@ -84,7 +84,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.1';
+export const VERSION = '0.8.2';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -1866,14 +1866,14 @@ export async function startServer(options = {}) {
     }
     markExpandDirty();
   }
-  function tlsPublicView() {
+  function tlsPublicView(includePath = true) {
     return tlsInfo ? {
       mode: cfg.tls.mode, secure: true, fingerprint: tlsInfo.fingerprint,
-      certPath: tlsInfo.certPath, keyEncrypted: cfg.tls.mode === 'self-signed',
+      ...(includePath ? { certPath: tlsInfo.certPath } : {}), keyEncrypted: cfg.tls.mode === 'self-signed',
       allowPlaintext: !!cfg.tls.allowPlaintext,
       notAfter: tlsInfo.notAfter,
     } : {
-      mode: 'off', secure: false, fingerprint: '', certPath: '', keyEncrypted: false,
+      mode: 'off', secure: false, fingerprint: '', keyEncrypted: false,
       allowPlaintext: true, notAfter: '',
     };
   }
@@ -2494,7 +2494,7 @@ export async function startServer(options = {}) {
       const node = dhtNodes[0];
       if (!node || !node.listening) return { ok: false, error: 'dht-not-running' };
       try {
-        const r = await node.publish({ zhiWen, record });
+        const r = await node.publish({ zhiWen, record, seeds: yindaoSeeds() });
         dhtState.lastPublishAt = Date.now();
         dhtState.lastPublishSeq = r.seq;
         dhtState.lastStoredOn = r.storedOn;
@@ -2589,7 +2589,7 @@ export async function startServer(options = {}) {
     if (!node || !node.listening || !cfg.dht.routeByDht) return null;
     const loc = dhtLocatorRecord(to);
     if (!loc) return null;
-    const r = await node.query(loc.zhiWen, { requireDecrypt: true }).catch(() => null);
+    const r = await node.query(loc.zhiWen, { requireDecrypt: true, seeds: yindaoSeeds() }).catch(() => null);
     if (!r || !r.ok || !r.record) return null;
     const rec = r.record;
     return {
@@ -3189,14 +3189,14 @@ export async function startServer(options = {}) {
     }
     return send(res, 200, {
       ok: true, instanceId: expand.instanceId, product: PRODUCT, version: VERSION,
-      port: boundPort || opt.port, tls: tlsPublicView(), msgPolicy: { replayMaxPasses: REPLAY_MAX_PASSES, windowMs: MESSAGE_WINDOW_MS },
+      port: boundPort || opt.port, tls: tlsPublicView(false), msgPolicy: { replayMaxPasses: REPLAY_MAX_PASSES, windowMs: MESSAGE_WINDOW_MS },
     });
   }
   /** 不鉴权的指纹引导端点：只给实例 ID/版本/证书指纹，不含任何凭据或消息。 */
   function handleExpandIdentify(req, res) {
     return send(res, 200, {
       ok: true, instanceId: expand.instanceId, product: PRODUCT, version: VERSION,
-      port: boundPort || opt.port, tls: tlsPublicView(), identityPub: expand.identity.pub,
+      port: boundPort || opt.port, tls: tlsPublicView(false), identityPub: expand.identity.pub,
       msgPolicy: { replayMaxPasses: REPLAY_MAX_PASSES, windowMs: MESSAGE_WINDOW_MS, maxRoute: MAX_ROUTE },
     });
   }
@@ -4755,7 +4755,7 @@ export async function startServer(options = {}) {
       if (!node || !node.listening) {
         return send(res, 200, { ok: true, found: false, error: 'dht-not-running', dht: dhtPublicView() });
       }
-      const r = await node.query(fp, { requireDecrypt: true }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+      const r = await node.query(fp, { requireDecrypt: true, seeds: yindaoSeeds() }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
       return send(res, 200, {
         ok: true, found: r.ok === true, record: r.record || null,
         attempts: r.attempts || [], rejected: r.rejected || [], error: r.error || '',
@@ -5071,7 +5071,7 @@ export async function startServer(options = {}) {
           ok: true, server: 'fwarmy-relay', product: PRODUCT,
           version: (process.env.FWARMY_UPDATE_TEST === '1' && process.env.FWARMY_FAKE_VERSION) ? process.env.FWARMY_FAKE_VERSION : VERSION,
           accepting: cfg.accepting, instanceId: expand.instanceId, dataDirHash,
-          presenceTtlMs: cfg.presenceTtlMs, secure: !!req.socket.encrypted, tls: (() => { const v = tlsPublicView(); delete v.certPath; return v; })(),
+          presenceTtlMs: cfg.presenceTtlMs, secure: !!req.socket.encrypted, tls: tlsPublicView(false),
           tray: trayStatus(), // R146：托盘状态（fwarmy-tray.ps1 写入 tray-state.json），诊断「看不到图标」的原因
         });
       }

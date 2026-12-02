@@ -33,8 +33,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.1/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.1/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.2/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.2/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -101,10 +101,10 @@ Release assets currently carry SHA-256 checksums from the same release infrastru
 - **Abuse control:** per-credential quotas with in-flight reservation, connection caps, request/header/handshake timeouts, first-byte Slowloris protection, and a global in-flight body budget.
 - **Replay protection:** a message identity may pass at most twice within 24 hours; later occurrences are dropped and blacklisted by message identity.
 - **Anti-forgery:** forwarded messages carry an Ed25519 origin signature over canonical fields. A source public key is pinned only after its signature verifies.
-- **Discovery integrity:** DHT query results must match the requested fingerprint; client-locator records must bind the advertised relay to the record signer.
+- **Discovery integrity:** DHT query results must match the requested fingerprint; client-locator records must bind the advertised relay to the record signer. Anchor-first direct lookup remains available when the routing table is stale or unreachable.
 - **Admin isolation:** loopback-only IP, Host, Origin, and Fetch Metadata checks. Do not expose the admin port to the internet.
 - **Secrets at rest:** outbound expand credentials and identity private keys are encrypted with AES-256-GCM under the local secret key.
-- **No message logging:** logs omit bodies, credential plaintext, and query strings; public health output omits local certificate paths.
+- **No message logging:** logs omit bodies, credential plaintext, and query strings; public health and identify output omit local certificate paths.
 
 ## Performance and resource bounds
 

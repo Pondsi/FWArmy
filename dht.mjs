@@ -602,12 +602,19 @@ export class DhtJieDian {
     this.acceptRecord(env, null);
     const target = youZhiWenQuDhtId(args.zhiWen);
     const closest = (await this.iterativeLookup(target)).filter((c) => !c.id.equals(this.id));
+    const seeds = Array.isArray(args.seeds) ? args.seeds.filter((x) => x && x.host && x.port) : [];
+    const contacts = [...closest, ...seeds];
+    const seen = new Set();
     const storedOn = [];
-    for (const c of closest.slice(0, this.k)) {
+    for (const c of contacts.slice(0, this.k + seeds.length)) {
+      const addr = { host: c.host, port: c.port };
+      const keyOfAddr = `${addr.host}:${addr.port}`;
+      if (seen.has(keyOfAddr)) continue;
+      seen.add(keyOfAddr);
       try {
-        await this.call({ host: c.host, port: c.port }, { t: 'store', key, env }, 'stored');
-        storedOn.push({ host: c.host, port: c.port });
-      } catch { this.table.remove(c.id); }
+        await this.call(addr, { t: 'store', key, env }, 'stored');
+        storedOn.push(addr);
+      } catch { if (c.id) this.table.remove(c.id); }
     }
     this.emit('record-received', `本机发布 ${key.slice(0, 12)} seq=${seq}`);
     return { key, seq, storedOn, envelope: env };
@@ -621,7 +628,6 @@ export class DhtJieDian {
     const attempts = [];
     const rejected = [];
     const target = youZhiWenQuDhtId(zhiWen);
-    const candidates = await this.iterativeLookup(target);
     const zuiJia = { env: null, record: undefined, signer: undefined, from: undefined, seq: 0 };
 
     const kaoLv = async (env, addr) => {
@@ -656,6 +662,26 @@ export class DhtJieDian {
     const local = this.store.get(key);
     if (local) await kaoLv(local, { host: this.bound.host, port: this.bound.port });
 
+    // 真机教训：路由表可能只剩私网/失效节点，迭代查询会空转；锚点通常持有最新记录，先直查锚点。
+    const seeds = Array.isArray(opts.seeds) ? opts.seeds.filter((x) => x && x.host && x.port) : [];
+    if (seeds.length) {
+      await Promise.all(seeds.map(async (addr) => {
+        try {
+          const res = await this.call(addr, { t: 'get', key }, 'found');
+          const envs = Array.isArray(res.envs) ? res.envs : [];
+          if (!envs.length) { attempts.push({ addr, status: 'empty' }); return; }
+          for (const env of envs) await kaoLv(env, addr);
+        } catch (e) {
+          attempts.push({ addr, status: 'rpc-failed', reason: String((e && e.message) || e) });
+        }
+      }));
+      if (zuiJia.env) {
+        this.learnSeen(key, zuiJia.seq);
+        return { ok: true, key, record: zuiJia.record, envelope: zuiJia.env, signer: zuiJia.signer, from: zuiJia.from, attempts, rejected };
+      }
+    }
+
+    const candidates = await this.iterativeLookup(target);
     for (const c of candidates) {
       const addr = { host: c.host, port: c.port };
       if (c.id.equals(this.id)) continue;
