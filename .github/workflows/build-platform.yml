@@ -13,6 +13,11 @@ on:
         description: 'win-x64 | macos-x64 | macos-arm64 | linux-x64'
         required: true
         type: string
+      wait_seconds:
+        description: '可选：开工前先等待若干秒（arm64 重试用，等托管运行器容量恢复）'
+        required: false
+        type: number
+        default: 0
 
 permissions:
   contents: read
@@ -22,6 +27,11 @@ jobs:
     name: ${{ inputs.platform }} on ${{ inputs.os }}
     runs-on: ${{ inputs.os }}
     steps:
+      - name: Wait before retrying (runner capacity)
+        if: ${{ inputs.wait_seconds > 0 }}
+        shell: bash
+        run: sleep ${{ inputs.wait_seconds }}
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
