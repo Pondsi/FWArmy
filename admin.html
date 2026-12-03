@@ -133,6 +133,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
   <button class="tab active" data-tab="overview" data-i18n="tab.relay" title="中继：本站接收 WArmy 客户端投递；凭据管理、限额、用量、附加内容、全局默认、TLS、消息安全">中继</button>
   <button class="tab" data-tab="frelay" data-i18n="tab.frelay" title="F中继：生成被扩网凭据，让别的 FWArmy 把送不到的消息转给你；含公网可达性">F中继</button>
   <button class="tab" data-tab="expand" data-i18n="tab.expand" title="扩网：添加互信的 FWArmy，本站送不到的消息按顺序转发过去">扩网</button>
+  <button class="tab" data-tab="tunnel" data-i18n="tab.tunnel" title="Web 隧道：手机浏览器经本站盲转发加密帧访问桌面（本站看不到明文）">Web 隧道</button>
   <button class="tab" data-tab="dht" data-i18n="tab.dht" title="DHT 组网：设备发现层（强制开启）；锚点、对外地址、一键变成锚点、对端列表">DHT 组网</button>
   <button class="tab" data-tab="logs" data-i18n="tab.logs" title="运行日志（最近 200 行，不含消息/凭据明文）">日志</button>
   <button class="tab" data-tab="update" data-i18n="tab.update" title="自动更新：检查/下载/重启（单文件运行时才可安装）">更新</button>
@@ -208,6 +209,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
           <option value="self-signed" data-i18n="tls.selfsigned">自签证书 + 指纹固定（默认）</option>
           <option value="user-cert" data-i18n="tls.usercert">用户证书（CA 校验证书链）</option>
           <option value="off" data-i18n="tls.off">关闭 TLS（危险）</option>
+          <option value="acme" data-i18n="tls.acme">自动证书（ACME 自动申请并续期）</option>
         </select>
       </label>
       <label class="f" title="用户证书模式：证书文件绝对路径（PEM 全链）" data-i18n="tls.certPath">用户证书 cert 路径<input id="tlsCert" placeholder="C:\\certs\\fullchain.pem"></label>
@@ -220,6 +222,58 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
       <button id="tlsRegen" title="重新生成自签证书（旧指纹作废，客户端需重新固定）" data-i18n="tls.regen">重新生成自签证书…</button>
     </div>
     <div class="hint" id="tlsHint">当前指纹：—</div>
+    <div id="acmeBox" hidden>
+      <div class="banner" style="margin-top:12px">
+        <h3 data-i18n="ac.warnTitle">切换到 ACME 后证书指纹会改变</h3>
+        <p data-i18n="ac.warn">切换到 ACME 后证书指纹会改变，而且每次自动续期都会再变一次。所有已「固定指纹（pin）」的对端会在续期后失联——使用 ACME 的实例，对端必须改用「域名 + 系统 CA 校验（verify）」模式。</p>
+      </div>
+      <div class="grid">
+        <label class="f" title="主域名（必填）：证书签发给它" data-i18n="ac.domain">主域名<input id="acDomain" maxlength="253" placeholder="fw.example.com"></label>
+        <label class="f" title="附加域名（SAN），逗号分隔，可空" data-i18n="ac.altNames">附加域名（逗号分隔，可空）<input id="acAltNames" placeholder="www.example.com, relay.example.com"></label>
+        <label class="f" title="ACME 账户邮箱（用于到期提醒，可空）" data-i18n="ac.email">ACME 账户邮箱（可空）<input id="acEmail" type="email" placeholder="admin@example.com"></label>
+        <label class="f" title="ACME 目录：正式 / 测试 / Google" data-i18n="ac.directory">ACME 目录
+          <select id="acDirectory">
+            <option value="https://acme-v02.api.letsencrypt.org/directory" data-i18n="ac.dirProd">Let's Encrypt（正式）</option>
+            <option value="https://acme-staging-v02.api.letsencrypt.org/directory" data-i18n="ac.dirStaging">Let's Encrypt（测试）</option>
+            <option value="https://dv.acme-v02.api.pki.goog/directory" data-i18n="ac.dirGoogle">Google Trust Services</option>
+          </select>
+        </label>
+        <label class="f" title="验证方式：http-01 需 TCP 80 可入站；dns-01 不需开放端口（推荐 NAT 后）" data-i18n="ac.challenge">验证方式
+          <select id="acChallenge">
+            <option value="http-01" data-i18n="ac.chHttp">HTTP-01（需 TCP 80 可入站）</option>
+            <option value="dns-01" data-i18n="ac.chDns">DNS-01（不需开放端口，推荐 NAT 后）</option>
+          </select>
+        </label>
+        <label class="f" id="acDnsProviderWrap" title="仅 dns-01 需要：用哪家 DNS 写 TXT 记录" data-i18n="ac.dnsProvider">DNS 服务商
+          <select id="acDnsProvider">
+            <option value="duckdns" data-i18n="ac.pvDuckdns">DuckDNS（免费子域，推荐给没有域名的用户）</option>
+            <option value="cloudflare" data-i18n="ac.pvCloudflare">Cloudflare（API Token）</option>
+            <option value="webhook" data-i18n="ac.pvWebhook">通用 Webhook（自备能写 TXT 记录的 HTTP 端点）</option>
+          </select>
+        </label>
+        <label class="f" id="acDuckWrap" title="DuckDNS 的 token；保存后只回显掩码" data-i18n="ac.duckToken">DuckDNS Token<input id="acDuckToken" type="password" autocomplete="off" placeholder="duck****7890"></label>
+        <label class="f" id="acCfWrap" title="Cloudflare API Token（需 Zone.DNS 编辑权限）；保存后只回显掩码" data-i18n="ac.cfApiToken">Cloudflare API Token<input id="acCfApiToken" type="password" autocomplete="off"></label>
+        <label class="f" id="acWhUrlWrap" title="能写 TXT 记录的 HTTPS 端点" data-i18n="ac.whUrl">Webhook URL<input id="acWhUrl" placeholder="https://example.com/dns-hook"></label>
+        <label class="f" id="acWhTokenWrap" title="Webhook 的 Bearer token（可空）；保存后只回显掩码" data-i18n="ac.whToken">Webhook Token（可空）<input id="acWhToken" type="password" autocomplete="off"></label>
+        <label class="f" id="acWhMethodWrap" title="Webhook 请求方法" data-i18n="ac.whMethod">Webhook 方法
+          <select id="acWhMethod">
+            <option value="POST">POST</option>
+            <option value="PUT">PUT</option>
+          </select>
+        </label>
+        <label class="f" id="acWhDomainWrap" title="Webhook 需要的域名主体（可空）" data-i18n="ac.whDomain">Webhook 域名（可空）<input id="acWhDomain" maxlength="253"></label>
+        <label class="f" title="证书到期前多少天自动续期（默认 30）" data-i18n="ac.renewDaysBefore">提前多少天续期<input id="acRenewDaysBefore" type="number" min="1" max="90" step="1"></label>
+        <label class="f" title="HTTP-01 挑战监听端口（默认 80，需可入站）" data-i18n="ac.acmePort">HTTP-01 端口<input id="acAcmePort" type="number" min="1" max="65535" step="1"></label>
+      </div>
+      <div class="hint" id="acCredMask"></div>
+      <div class="toolbar" style="margin-top:10px">
+        <button class="primary" id="acSave" title="保存 ACME 配置（切换模式或改域名会改变证书指纹，需二次确认）" data-i18n="ac.save">保存 ACME 配置</button>
+        <button id="acRenew" title="立即向 ACME 目录申请/续期证书；进行中禁用" data-i18n="ac.renew">立即续期</button>
+        <span class="muted" id="acMsg"></span>
+      </div>
+      <div class="cards" id="acCards"></div>
+      <div class="hint" id="acError" hidden></div>
+    </div>
   </div>
   <div class="panel">
     <h2 title="管理页只接受本机回环直连；业务面需凭据 + Ed25519 签名；消息只留内存 30 秒不落盘；凭据不明文落盘（详情见帮助文档）" data-i18n="sec.boundary">安全边界</h2>
@@ -279,6 +333,46 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
     <div class="tablewrap" style="margin-top:10px"><table id="exInTotals"></table></div>
   </div>
 
+</section>
+
+<section id="tab-tunnel">
+  <div class="panel">
+    <h2 title="手机浏览器经本站访问家里电脑的 WArmy 桌面；本站只在两条 WebSocket 之间盲转发不透明加密帧：看不到明文、不解析、不排队、不落盘" data-i18n="tn.title">Web 隧道（帧泵）</h2>
+    <div class="banner" style="margin-bottom:12px">
+      <h3 data-i18n="tn.blindTitle">本站只盲转发加密帧，看不到明文</h3>
+      <p data-i18n="tn.blind">隧道帧是端到端加密的（密钥在客户端 WArmy 手里），本站不解析、不排队、不落盘，也看不到内容；但本站会看到连接时间与流量大小。</p>
+    </div>
+    <div class="toolbar">
+      <label class="f" style="flex-direction:row;align-items:center;gap:6px" title="开启前会弹确认；关闭后所有活动隧道立即断开" data-i18n="tn.enable"><input id="tnEnabled" type="checkbox"> 启用 Web 隧道</label>
+      <span class="pill" id="tnStatePill">—</span>
+      <span class="muted" id="tnCount"></span>
+      <button id="tnRefresh" title="重新读取隧道状态" data-i18n="btn.refresh">刷新</button>
+      <span class="muted" id="tnMsg"></span>
+    </div>
+    <h3 style="margin:14px 0 8px;font-size:13px" data-i18n="tn.limits">上限配置</h3>
+    <div class="grid">
+      <label class="f" title="本实例最多同时存在多少条隧道（1–4096）" data-i18n="tn.maxTunnels">最大隧道数<input id="tnMaxTunnels" type="number" min="1" max="4096" step="1"></label>
+      <label class="f" title="每条隧道最多允许几个浏览器连接（1–64）" data-i18n="tn.maxPeersPerTunnel">每条隧道最大浏览器连接数<input id="tnMaxPeersPerTunnel" type="number" min="1" max="64" step="1"></label>
+      <label class="f" title="单个加密帧的字节上限（1–8192 KiB）" data-i18n="tn.maxFrameKib">单帧上限（KiB）<input id="tnMaxFrameBytes" type="number" min="1" max="8192" step="1"></label>
+      <label class="f" title="每条隧道每分钟流量上限（≥0.07 MiB）" data-i18n="tn.tunnelMibPerMin">每条隧道限速（MiB/分钟）<input id="tnTunnelBytesPerMin" type="number" min="0.07" step="0.01"></label>
+      <label class="f" title="本机所有隧道合计每分钟流量上限（≥1 MiB）" data-i18n="tn.instanceMibPerMin">本机隧道总限速（MiB/分钟）<input id="tnInstanceBytesPerMin" type="number" min="1" step="1"></label>
+      <label class="f" title="没有任何帧往来多久后关闭隧道（15–86400 秒）" data-i18n="tn.idleSec">空闲超时（秒）<input id="tnIdleMs" type="number" min="15" max="86400" step="1"></label>
+      <label class="f" title="一条隧道从建立到强制关闭的最长时间（0.02–720 小时）" data-i18n="tn.ttlHours">隧道最长存活（小时）<input id="tnTtlSecMax" type="number" min="0.02" max="720" step="0.01"></label>
+      <label class="f" title="桌面（agent）断开后保留隧道的宽限期，期内浏览器帧直接丢弃（5–600 秒）" data-i18n="tn.agentGraceSec">桌面断线重连宽限期（秒）<input id="tnAgentGraceMs" type="number" min="5" max="600" step="1"></label>
+      <label class="f" title="同一个来源 IP 每分钟最多尝试建立几次浏览器连接（1–10000）" data-i18n="tn.peerIpPerMin">每来源 IP 每分钟尝试上限<input id="tnPeerIpPerMin" type="number" min="1" max="10000" step="1"></label>
+      <label class="f" title="同一来源 IP 连续失败多少次后封禁（3–100000）" data-i18n="tn.peerFailBan">连续失败封禁阈值（次）<input id="tnPeerFailBan" type="number" min="3" max="100000" step="1"></label>
+      <label class="f" title="封禁一个来源 IP 多久（0.17–1440 分钟）" data-i18n="tn.peerBanMin">封禁时长（分钟）<input id="tnPeerBanMs" type="number" min="0.17" max="1440" step="0.01"></label>
+    </div>
+    <div class="toolbar" style="margin-top:10px">
+      <button class="primary" id="tnSaveLimits" title="保存上限配置（立即生效）" data-i18n="tn.saveLimits">保存上限</button>
+    </div>
+  </div>
+  <div class="panel">
+    <h2 title="当前活动的隧道；帧内容不可见，只有连接与流量元数据" data-i18n="tn.active">活动隧道</h2>
+    <div class="tablewrap"><table id="tnTable"></table></div>
+    <div class="cards" id="tnStats" style="margin-top:12px"></div>
+    <div class="hint" id="tnFoot"></div>
+  </div>
 </section>
 
 <section id="tab-dht">
@@ -599,6 +693,8 @@ document.addEventListener('DOMContentLoaded', () => {
 /* ── 翻译表：zh-CN 为基准；en-US/zh-TW 完整；其余语言核心键同源翻译，缺失回退 en-US ── */
 const I18N = {
 'zh-CN': {
+/* R177d: Web tunnel / ACME / inbound probe */
+'tab.tunnel':'Web 隧道','tls.acme':'自动证书（ACME）','tn.title':'Web 隧道（帧泵）','tn.enable':'启用 Web 隧道','tn.blind':'本机只在两条连接之间盲转发密文帧：不解析、不排队、不缓存、不落盘。内容由手机与桌面端到端加密，本机没有密钥。','tn.blindTitle':'本机看不到内容，但会看到连接时间与流量大小','tn.warnTitle':'开启前请确认','tn.warnAsk':'我已了解上述影响，仍要开启','tn.warn1':'开启后本机为手机浏览器与你的桌面之间转发加密帧。','tn.warn2':'本机看不到内容（帧是端到端加密的），但会看到连接时间与流量大小。','tn.warn3':'隧道不排队、不缓存、不重传：连接断开时在途帧立即丢弃，可靠性由客户端负责。','tn.warn4':'隧道会占用带宽与连接资源，请在下方设置上限；隧道超限不会影响消息中继。','tn.limits':'上限与治理','tn.saveLimits':'保存上限','tn.maxTunnels':'最大隧道数','tn.maxPeersPerTunnel':'每隧道浏览器连接数','tn.maxFrameKib':'单帧上限（KiB）','tn.tunnelMibPerMin':'每隧道流量上限（MiB/分）','tn.instanceMibPerMin':'本机隧道总流量上限（MiB/分）','tn.idleSec':'空闲超时（秒）','tn.ttlHours':'隧道最长存活（小时）','tn.agentGraceSec':'桌面断线重连宽限（秒）','tn.peerIpPerMin':'每 IP 每分钟连接尝试','tn.peerFailBan':'连续失败多少次后封禁','tn.peerBanMin':'封禁时长（分钟）','tn.active':'活动隧道','tn.count':'当前隧道数','tn.peerIps':'被跟踪的来源 IP','tn.instThisMin':'本机本分钟流量','tn.empty':'当前没有活动隧道','tn.thTid':'隧道 ID','tn.thAgent':'桌面','tn.thPeers':'浏览器','tn.thAge':'已存活','tn.thExpire':'到期','tn.thInOut':'入 / 出流量','tn.thThisMin':'本分钟','tn.inGrace':'重连宽限中','tn.revoke':'撤销','tn.revokeNoId':'隧道 ID 缺失，无法撤销','tn.warnRevoke':'撤销后该隧道上的手机与桌面都会立即断开，需要重新扫码。确定撤销？','tn.stOpened':'累计开通','tn.stClosed':'累计关闭','tn.stPeerAccepted':'浏览器接入','tn.stPeerRejected':'浏览器拒绝','tn.stFrames':'转发帧数','tn.stBytes':'转发字节','tn.stNoAgent':'因无桌面而丢弃','tn.stLimit':'因超限被拒','tn.toastOn':'已启用 Web 隧道','tn.toastOff':'已停用 Web 隧道（现有连接已优雅关闭）','tn.toastSaved':'上限已保存','tn.toastRevoked':'隧道已撤销','tn.toastLoadFail':'读取隧道状态失败','tn.toastRange':'有数值超出允许范围，已按范围夹紧','ac.domain':'域名','ac.altNames':'附加域名（逗号分隔）','ac.email':'账户邮箱（到期提醒）','ac.directory':'ACME 服务','ac.dirProd':'Let\'s Encrypt（正式）','ac.dirStaging':'Let\'s Encrypt（测试）','ac.dirGoogle':'Google Trust Services','ac.challenge':'验证方式','ac.chHttp':'HTTP-01（需要 TCP 80 可入站）','ac.chDns':'DNS-01（不需要开放端口，推荐给 NAT 后）','ac.acmePort':'HTTP-01 端口','ac.dnsProvider':'DNS 服务商','ac.pvDuckdns':'DuckDNS（免费子域，推荐无域名用户）','ac.pvCloudflare':'Cloudflare DNS','ac.pvWebhook':'通用 Webhook（自备能写 TXT 的 HTTPS 端点）','ac.duckToken':'DuckDNS Token','ac.cfApiToken':'Cloudflare API Token','ac.whUrl':'Webhook URL（必须 https）','ac.whToken':'Webhook Token','ac.whMethod':'请求方法','ac.whDomain':'Webhook 域名（可选）','ac.renewDaysBefore':'提前多少天续期','ac.save':'保存并签发','ac.renew':'立即续期','ac.busy':'正在签发…','ac.renewing':'签发中','ac.idle':'空闲','ac.credSaved':'DNS 凭据已加密保存','ac.credEmpty':'（未设置）','ac.warnTitle':'切换到自动证书前必读','ac.warn':'切换后证书指纹会改变，且每次自动续期都会再变一次。所有已固定本机指纹（pin）的对端会在续期后失联——请让它们改用「域名 + 系统 CA 校验（verify）」模式。','ac.warnAsk':'我已了解指纹会变化，仍要切换','ac.cardDomain':'域名','ac.cardFp':'当前指纹','ac.cardNotAfter':'有效期至','ac.cardDaysLeft':'剩余天数','ac.cardRenewals':'续期次数','ac.cardLastAttempt':'上次尝试','ac.cardLastSuccess':'上次成功','ac.cardProgress':'状态','ac.notIssued':'尚未签发证书','ac.needRenewal':'需要续期','ac.lastError':'上次错误','ac.toastSaved':'ACME 配置已保存','ac.toastNeedDomain':'自动证书模式必须填写域名','ac.toastRenewOk':'证书已更新（新指纹已生效）','ac.toastRenewFail':'签发/续期失败（继续使用现有证书）','ac.toastLoadFail':'读取证书状态失败',
 'app.tagline':'WArmy专属服务器','foot.note':'WArmy专属服务器，和 WArmy 主应用分开安装。数据目录：','lang.title':'选择语言 / Choose language','btn.ok':'确定','btn.cancel':'取消','btn.save':'保存','btn.add':'添加','btn.copy':'复制','btn.close':'关闭','btn.delete':'删除','btn.generate':'生成凭据','btn.refresh':'刷新','btn.help':'帮助','btn.feedback':'反馈建议',
 'tab.relay':'中继','tab.frelay':'F中继','tab.expand':'扩网','tab.dht':'DHT 组网','tab.logs':'日志','tab.update':'更新','tab.ports':'端口',
 'pubip.detecting':'公网 IP：检测中…','pubip.probing':'公网 IP：探测中…','pubip.label':'公网 IP','pubip.none':'【无】','pubip.fail':'公网 IP：探测失败','power.loading':'加载状态…','power.running':'正在运行','power.stopped':'已停止',
@@ -640,6 +736,8 @@ const I18N = {
 'ports.entryNote':'管理入口端口（不可暂停/删除，仅可更改）','ports.entryHint':'当前管理入口：{u}——更改后下次访问用新端口；旧端口继续作为普通业务端口监听。',
 },
 'en-US': {
+/* R177d: Web tunnel / ACME / inbound probe */
+'tab.tunnel':'Web Tunnel','tls.acme':'Automatic certificate (ACME)','tn.title':'Web Tunnel (frame pump)','tn.enable':'Enable Web Tunnel','tn.blind':'This server blindly relays encrypted frames between two connections: it never parses, queues, caches, or writes them to disk. Content is encrypted end to end between the phone and the desktop; this server holds no keys.','tn.blindTitle':'This server cannot see the content, but it does see connection times and traffic volume','tn.warnTitle':'Before you enable it','tn.warnAsk':'I understand the above and want to enable it','tn.warn1':'When enabled, this server relays encrypted frames between a phone browser and your desktop.','tn.warn2':'It cannot read the content (frames are end-to-end encrypted), but it does see connection times and traffic volume.','tn.warn3':'The tunnel never queues, caches, or retransmits: in-flight frames are dropped the moment either side disconnects. Reliability is the client application job.','tn.warn4':'Tunnels consume bandwidth and connections. Set the limits below. Tunnel limits never affect message relaying.','tn.limits':'Limits and governance','tn.saveLimits':'Save limits','tn.maxTunnels':'Max tunnels','tn.maxPeersPerTunnel':'Browser connections per tunnel','tn.maxFrameKib':'Max frame size (KiB)','tn.tunnelMibPerMin':'Per-tunnel traffic cap (MiB/min)','tn.instanceMibPerMin':'Instance-wide tunnel traffic cap (MiB/min)','tn.idleSec':'Idle timeout (s)','tn.ttlHours':'Max tunnel lifetime (h)','tn.agentGraceSec':'Desktop reconnect grace (s)','tn.peerIpPerMin':'Connect attempts per IP per minute','tn.peerFailBan':'Consecutive failures before ban','tn.peerBanMin':'Ban duration (min)','tn.active':'Active tunnels','tn.count':'Tunnels now','tn.peerIps':'Source IPs tracked','tn.instThisMin':'Instance traffic this minute','tn.empty':'No active tunnels','tn.thTid':'Tunnel ID','tn.thAgent':'Desktop','tn.thPeers':'Browsers','tn.thAge':'Age','tn.thExpire':'Expires','tn.thInOut':'In / Out','tn.thThisMin':'This minute','tn.inGrace':'reconnect grace','tn.revoke':'Revoke','tn.revokeNoId':'Tunnel ID missing; cannot revoke','tn.warnRevoke':'Revoking disconnects the phone and desktop on this tunnel immediately; they will need a new QR code. Revoke?','tn.stOpened':'Opened','tn.stClosed':'Closed','tn.stPeerAccepted':'Browsers accepted','tn.stPeerRejected':'Browsers rejected','tn.stFrames':'Frames relayed','tn.stBytes':'Bytes relayed','tn.stNoAgent':'Dropped (no desktop)','tn.stLimit':'Rejected (limit)','tn.toastOn':'Web Tunnel enabled','tn.toastOff':'Web Tunnel disabled (existing connections closed gracefully)','tn.toastSaved':'Limits saved','tn.toastRevoked':'Tunnel revoked','tn.toastLoadFail':'Failed to load tunnel status','tn.toastRange':'Some values were outside the allowed range and have been clamped','ac.domain':'Domain','ac.altNames':'Extra domains (comma separated)','ac.email':'Account email (expiry notices)','ac.directory':'ACME service','ac.dirProd':'Let\'s Encrypt (production)','ac.dirStaging':'Let\'s Encrypt (staging)','ac.dirGoogle':'Google Trust Services','ac.challenge':'Challenge','ac.chHttp':'HTTP-01 (needs inbound TCP 80)','ac.chDns':'DNS-01 (no open port needed; recommended behind NAT)','ac.acmePort':'HTTP-01 port','ac.dnsProvider':'DNS provider','ac.pvDuckdns':'DuckDNS (free subdomain; recommended without a domain)','ac.pvCloudflare':'Cloudflare DNS','ac.pvWebhook':'Generic webhook (your own HTTPS endpoint that can write TXT)','ac.duckToken':'DuckDNS token','ac.cfApiToken':'Cloudflare API token','ac.whUrl':'Webhook URL (must be https)','ac.whToken':'Webhook token','ac.whMethod':'HTTP method','ac.whDomain':'Webhook domain (optional)','ac.renewDaysBefore':'Renew this many days early','ac.save':'Save and issue','ac.renew':'Renew now','ac.busy':'Issuing…','ac.renewing':'Issuing','ac.idle':'Idle','ac.credSaved':'DNS credential stored encrypted','ac.credEmpty':'(not set)','ac.warnTitle':'Read this before switching to automatic certificates','ac.warn':'The certificate fingerprint changes when you switch, and changes again on every automatic renewal. Any peer that pinned this server fingerprint will fail after renewal - switch those peers to domain plus system CA verification (verify) mode.','ac.warnAsk':'I understand the fingerprint will change','ac.cardDomain':'Domain','ac.cardFp':'Current fingerprint','ac.cardNotAfter':'Valid until','ac.cardDaysLeft':'Days left','ac.cardRenewals':'Renewals','ac.cardLastAttempt':'Last attempt','ac.cardLastSuccess':'Last success','ac.cardProgress':'State','ac.notIssued':'No certificate issued yet','ac.needRenewal':'Renewal needed','ac.lastError':'Last error','ac.toastSaved':'ACME settings saved','ac.toastNeedDomain':'Automatic certificate mode requires a domain','ac.toastRenewOk':'Certificate updated (new fingerprint is live)','ac.toastRenewFail':'Issue/renew failed (still serving the current certificate)','ac.toastLoadFail':'Failed to load certificate status',
 'app.tagline':'WArmy relay server','foot.note':'Dedicated relay server for WArmy, installed separately. Data:','lang.title':'Choose language','btn.ok':'OK','btn.cancel':'Cancel','btn.save':'Save','btn.add':'Add','btn.copy':'Copy','btn.close':'Close','btn.delete':'Delete','btn.generate':'Generate credential','btn.refresh':'Refresh','btn.help':'Help','btn.feedback':'Feedback',
 'tab.relay':'Relay','tab.frelay':'F-relay','tab.expand':'Expand','tab.dht':'DHT network','tab.logs':'Logs','tab.update':'Update','tab.ports':'Ports',
 'pubip.detecting':'Public IP: detecting…','pubip.probing':'Public IP: probing…','pubip.label':'Public IP','pubip.none':'none','pubip.fail':'Public IP: probe failed','power.loading':'Loading…','power.running':'Running','power.stopped':'Stopped',
@@ -1574,6 +1672,8 @@ function switchTab(name) {
   $$('section').forEach((s) => s.classList.toggle('active', s.id === 'tab-' + name));
   if (name === 'logs') loadLogs();
   if (name === 'expand' || name === 'frelay') loadExpand();
+  if (name === 'tunnel') loadTunnels();
+  if (name === 'overview') loadAcme();
   if (name === 'dht') loadDht();
   if (name === 'update') loadUpdate();
   if (name === 'ports') loadPorts();
@@ -2107,6 +2207,296 @@ $('#ptTable').addEventListener('click', (ev) => {
   const b = ev.target.closest('button[data-pt-act]');
   if (b) { ptAction(b.dataset.ptAct, Number(b.dataset.port), b.dataset.ptProto); return; }
   if (ev.target.closest('#ptEntrySave')) void ptEntryChange();
+});
+/* ── Web 隧道（帧泵）：本站只在两条 WebSocket 之间盲转发不透明加密帧，看不到明文、不解析、不排队、不落盘 ── */
+let TN = null, tnDirty = false;
+/** 上限字段契约：key 与后端逐字一致；unit = 原始值/显示值；min/max 为原始值允许范围；label 为界面标签 i18n key。 */
+const TN_LIMITS = [
+  { key: 'maxTunnels', id: 'tnMaxTunnels', unit: 1, min: 1, max: 4096, dp: 0, label: 'tn.maxTunnels' },
+  { key: 'maxPeersPerTunnel', id: 'tnMaxPeersPerTunnel', unit: 1, min: 1, max: 64, dp: 0, label: 'tn.maxPeersPerTunnel' },
+  { key: 'maxFrameBytes', id: 'tnMaxFrameBytes', unit: 1024, min: 1024, max: 8388608, dp: 3, label: 'tn.maxFrameKib' },
+  { key: 'tunnelBytesPerMin', id: 'tnTunnelBytesPerMin', unit: 1048576, min: 65536, max: Infinity, dp: 4, label: 'tn.tunnelMibPerMin' },
+  { key: 'instanceBytesPerMin', id: 'tnInstanceBytesPerMin', unit: 1048576, min: 1048576, max: Infinity, dp: 4, label: 'tn.instanceMibPerMin' },
+  { key: 'idleMs', id: 'tnIdleMs', unit: 1000, min: 15000, max: 86400000, dp: 3, label: 'tn.idleSec' },
+  { key: 'ttlSecMax', id: 'tnTtlSecMax', unit: 3600, min: 60, max: 2592000, dp: 2, label: 'tn.ttlHours' },
+  { key: 'agentGraceMs', id: 'tnAgentGraceMs', unit: 1000, min: 5000, max: 600000, dp: 3, label: 'tn.agentGraceSec' },
+  { key: 'peerIpPerMin', id: 'tnPeerIpPerMin', unit: 1, min: 1, max: 10000, dp: 0, label: 'tn.peerIpPerMin' },
+  { key: 'peerFailBan', id: 'tnPeerFailBan', unit: 1, min: 3, max: 100000, dp: 0, label: 'tn.peerFailBan' },
+  { key: 'peerBanMs', id: 'tnPeerBanMs', unit: 60000, min: 10000, max: 86400000, dp: 4, label: 'tn.peerBanMin' },
+];
+function fillTunnelLimits(limits) {
+  for (const f of TN_LIMITS) {
+    const el = $('#' + f.id);
+    if (!el) continue;
+    const raw = Number(limits && limits[f.key]);
+    el.value = Number.isFinite(raw) ? String(+(raw / f.unit).toFixed(f.dp)) : '';
+  }
+}
+function readTunnelLimits() {
+  const out = {};
+  for (const f of TN_LIMITS) {
+    const el = $('#' + f.id);
+    const shown = Number(el ? el.value : NaN);
+    const lo = +(f.min / f.unit).toFixed(6);
+    const hi = Number.isFinite(f.max) ? +(f.max / f.unit).toFixed(6) : Infinity;
+    if (!Number.isFinite(shown) || shown < lo || shown > hi) {
+      throw new Error(_t('tn.toastRange').replace('{f}', _t(f.label)).replace('{a}', String(lo)).replace('{b}', Number.isFinite(hi) ? String(hi) : '∞'));
+    }
+    out[f.key] = Math.round(shown * f.unit);
+  }
+  return out;
+}
+async function loadTunnels() {
+  try {
+    TN = await api('/api/admin/tunnels');
+    $('#tnMsg').textContent = '';
+    renderTunnel();
+  } catch (e) { toast(_t('tn.toastLoadFail') + e.message, true); }
+}
+function renderTunnel() {
+  if (!TN) return;
+  const on = !!TN.enabled;
+  const cb = $('#tnEnabled');
+  if (cb && document.activeElement !== cb) cb.checked = on;
+  const pill = $('#tnStatePill');
+  if (pill) { pill.className = 'pill' + (on ? ' ok' : ''); pill.textContent = on ? _t('sec.on') : _t('sec.off'); }
+  const lim = TN.limits || {};
+  const cnt = $('#tnCount');
+  if (cnt) cnt.textContent = _t('tn.count').replace('{n}', num(TN.count || 0)).replace('{m}', num(lim.maxTunnels || 0));
+  if (!tnDirty) fillTunnelLimits(lim);
+  const st = TN.stats || {};
+  $('#tnStats').innerHTML = [
+    [_t('tn.stOpened'), num(st.opened)],
+    [_t('tn.stClosed'), num(st.closed)],
+    [_t('tn.stPeerAccepted'), num(st.peerAccepted)],
+    [_t('tn.stPeerRejected'), num(st.peerRejected)],
+    [_t('tn.stFrames'), num(st.framesRelayed)],
+    [_t('tn.stBytes'), fmtBytes(st.bytesRelayed)],
+    [_t('tn.stNoAgent'), num(st.droppedNoAgent)],
+    [_t('tn.stLimit'), num(st.rejectedLimit)],
+  ].map(([k, v]) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+  $('#tnFoot').textContent = _t('tn.peerIps').replace('{n}', num(TN.peerIpsTracked || 0)) + ' · ' + _t('tn.instThisMin') + ' ' + fmtBytes(TN.instanceBytesThisMinute || 0);
+  $('#tnTable').innerHTML =
+    '<tr><th>' + _t('tn.thTid') + '</th><th>' + _t('tn.thAgent') + '</th><th>' + _t('tn.thPeers') + '</th><th>' + _t('tn.thAge') + '</th><th>' + _t('tn.thExpire') + '</th><th>' + _t('tn.thInOut') + '</th><th>' + _t('tn.thThisMin') + '</th><th>' + _t('tbl.actions') + '</th></tr>' +
+    ((TN.tunnels || []).map((t) => {
+      const shown = String(t.tid || '');
+      // 后端只回截断 tid（末尾 …），与凭据永不回显明文同一口径；
+      // 撤销把「所见即所发」交给服务端按唯一前缀解析，绝不本地伪造完整 ID
+      const revokable = /^[0-9a-f]{32}$/i.test(shown) || /^[0-9a-f]{12}…$/i.test(shown);
+      const agent = t.agentOnline
+        ? `<span class="pill ok">${_t('card.online')}</span>`
+        : t.inGrace ? `<span class="pill warn">${_t('tn.inGrace')}</span>` : `<span class="pill bad">${_t('card.offline')}</span>`;
+      const left = t.expiresAt ? Math.max(0, t.expiresAt - Date.now()) : 0;
+      const btn = revokable
+        ? `<button class="sm danger" data-tn-revoke="${esc(shown)}">${_t('tn.revoke')}</button>`
+        : `<button class="sm danger" disabled title="${esc(_t('tn.revokeNoId'))}">${_t('tn.revoke')}</button>`;
+      return `<tr data-tid="${esc(shown)}"><td>${clipFull(shown, 16)}</td><td>${agent}</td><td class="num">${num(t.peers)}</td>` +
+        `<td class="muted">${fmtDur(Math.floor((t.ageMs || 0) / 1000))}</td><td class="muted">${t.expiresAt ? fmtDur(Math.floor(left / 1000)) : '—'}</td>` +
+        `<td class="num">${fmtBytes(t.bytesIn)} / ${fmtBytes(t.bytesOut)}<div class="cell-sub">${num(t.framesIn)} / ${num(t.framesOut)} ${_t('tn.stFrames')}</div></td>` +
+        `<td class="num">${fmtBytes(t.bytesThisMinute)}</td><td><div class="toolbar" style="margin:0">${btn}</div></td></tr>`;
+    }).join('') || `<tr><td colspan="8" class="empty">${_t('tn.empty')}</td></tr>`);
+}
+$('#tnEnabled').addEventListener('change', async () => {
+  const want = !!$('#tnEnabled').checked;
+  if (want && !confirm(_t('tn.warnTitle') + '\n\n' + _t('tn.warn1') + '\n' + _t('tn.warn2') + '\n' + _t('tn.warn3') + '\n' + _t('tn.warn4'))) {
+    $('#tnEnabled').checked = false;
+    return;
+  }
+  try {
+    const j = await api('/api/admin/tunnel-config', { enabled: want });
+    if (j && j.tunnel) { TN = j.tunnel; tnDirty = false; renderTunnel(); }
+    toast(want ? _t('tn.toastOn') : _t('tn.toastOff'));
+  } catch (e) {
+    $('#tnEnabled').checked = !want;
+    toast(e.message, true);
+  }
+});
+$('#tnSaveLimits').addEventListener('click', async () => {
+  let body;
+  try { body = readTunnelLimits(); } catch (e) { toast(e.message, true); return; }
+  try {
+    const j = await api('/api/admin/tunnel-config', body);
+    if (j && j.tunnel) { TN = j.tunnel; tnDirty = false; renderTunnel(); }
+    toast(_t('tn.toastSaved'));
+  } catch (e) { toast(e.message, true); }
+});
+$('#tnRefresh').addEventListener('click', () => void loadTunnels());
+TN_LIMITS.forEach((f) => { const el = $('#' + f.id); if (el) el.addEventListener('input', () => { tnDirty = true; }); });
+$('#tnTable').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button[data-tn-revoke]');
+  if (!b || b.disabled) return;
+  const tid = b.dataset.tnRevoke;
+  if (!/^[0-9a-f]{12,32}(?:…)?$/i.test(tid)) { toast(_t('tn.revokeNoId'), true); return; }
+  if (!confirm(_t('tn.warnRevoke').replace('{t}', tid.slice(0, 12) + '…'))) return;
+  api('/api/admin/tunnel-revoke', { tid })
+    .then((j) => { if (j && j.tunnels) { TN = j.tunnels; renderTunnel(); } toast(_t('tn.toastRevoked')); })
+    .catch((e) => toast(e.message, true));
+});
+/* ── ACME 自动证书：向 Let's Encrypt / Google 申请并续期 TLS 证书 ── */
+let AC = null, acDirty = false, acBusy = false, acSessionCred = null;
+/* tlsDirty：用户手动改过 TLS 模式下拉后置真，避免 5 秒轮询把用户的选择覆盖回服务端值。
+ * 'use strict' 下漏声明会让 #tlsMode 的 change 处理器第一行就抛 ReferenceError（整个 ACME 区块失效）。 */
+let tlsDirty = false;
+function acmeVisible() { return !!$('#tlsMode') && $('#tlsMode').value === 'acme'; }
+function syncAcmeProviderFields() {
+  const dns = $('#acChallenge').value === 'dns-01';
+  const prov = $('#acDnsProvider').value;
+  const show = (sel, on) => { const e = $(sel); if (e) e.hidden = !on; };
+  show('#acDnsProviderWrap', dns);
+  show('#acDuckWrap', dns && prov === 'duckdns');
+  show('#acCfWrap', dns && prov === 'cloudflare');
+  show('#acWhUrlWrap', dns && prov === 'webhook');
+  show('#acWhTokenWrap', dns && prov === 'webhook');
+  show('#acWhMethodWrap', dns && prov === 'webhook');
+  show('#acWhDomainWrap', dns && prov === 'webhook');
+}
+function syncAcmeVisibility() {
+  const box = $('#acmeBox');
+  if (box) box.hidden = !acmeVisible();
+  if (acmeVisible()) syncAcmeProviderFields();
+}
+function acCredFromInputs() {
+  const prov = $('#acDnsProvider').value;
+  if (prov === 'duckdns') return { token: $('#acDuckToken').value.trim() };
+  if (prov === 'cloudflare') return { apiToken: $('#acCfApiToken').value.trim() };
+  return { url: $('#acWhUrl').value.trim(), token: $('#acWhToken').value.trim(), method: $('#acWhMethod').value, domain: $('#acWhDomain').value.trim() };
+}
+/** 凭据只回显掩码：前 4 位 + **** + 后 4 位；太短就全掩。 */
+function acMask(v) {
+  const s = String(v || '');
+  if (!s) return '';
+  if (s.length <= 8) return '****';
+  return s.slice(0, 4) + '****' + s.slice(-4);
+}
+async function loadAcme() {
+  try {
+    AC = await api('/api/admin/acme');
+    renderAcme(AC);
+  } catch (e) {
+    const m = $('#acMsg');
+    if (m && acmeVisible()) m.textContent = _t('ac.toastLoadFail') + e.message;
+  }
+}
+function renderAcme(j) {
+  AC = j;
+  if (!j) return;
+  const tlsMode = $('#tlsMode');
+  if (tlsMode && S && S.tls && S.tls.mode && document.activeElement !== tlsMode && !tlsDirty) tlsMode.value = S.tls.mode;
+  syncAcmeVisibility();
+  if (!acmeVisible()) return;
+  if (!acDirty) {
+    if (j.domain !== undefined) $('#acDomain').value = j.domain || '';
+    if (Array.isArray(j.altNames)) $('#acAltNames').value = j.altNames.join(', ');
+    if (j.email !== undefined) $('#acEmail').value = j.email || '';
+    if (j.acmeDirectory && Array.from($('#acDirectory').options).some((o) => o.value === j.acmeDirectory)) $('#acDirectory').value = j.acmeDirectory;
+    if (j.challenge) $('#acChallenge').value = j.challenge;
+    if (j.dnsProvider) $('#acDnsProvider').value = j.dnsProvider;
+    if (j.renewDaysBefore) $('#acRenewDaysBefore').value = j.renewDaysBefore;
+    if (j.acmePort) $('#acAcmePort').value = j.acmePort;
+    syncAcmeProviderFields();
+  }
+  const prov = $('#acDnsProvider').value;
+  const cm = $('#acCredMask');
+  if (cm) {
+    if ($('#acChallenge').value !== 'dns-01') cm.textContent = '';
+    else if (acSessionCred && acSessionCred[prov]) cm.textContent = _t('ac.credSaved') + ' ' + acMask(acSessionCred[prov]);
+    else if (j.dnsCredentialSet) cm.textContent = _t('ac.credSaved');
+    else cm.textContent = _t('ac.credEmpty');
+  }
+  const issued = !!j.notAfter;
+  $('#acCards').innerHTML = [
+    [_t('ac.cardDomain'), esc(j.domain || '—'), 0],
+    [_t('ac.cardFp'), j.fingerprint ? clipFull(j.fingerprint, 16) : '—', 1],
+    [_t('ac.cardNotAfter'), issued ? fmtTime(j.notAfter) : esc(_t('ac.notIssued')), 1],
+    [_t('ac.cardDaysLeft'), issued ? num(j.daysRemaining || 0) : esc(_t('ac.notIssued')), 1],
+    [_t('ac.cardRenewals'), num(j.renewals || 0), 0],
+    [_t('ac.cardLastAttempt'), fmtTime(j.lastAttemptAt), 0],
+    [_t('ac.cardLastSuccess'), fmtTime(j.lastSuccessAt), 0],
+    [_t('ac.cardProgress'), esc(j.inProgress ? _t('ac.busy') : _t('ac.idle')), 1],
+    [_t('ac.needRenewal'), esc(j.needsRenewal ? _t('sec.on') : _t('sec.off')), 1],
+  ].map(([k, v, h]) => `<div class="card"><div class="k">${k}</div><div class="v" style="font-size:15px">${h ? v : esc(v)}</div></div>`).join('');
+  const err = $('#acError');
+  if (err) {
+    const msg = String(j.lastError || '');
+    err.hidden = !msg;
+    err.style.color = msg ? 'var(--danger)' : '';
+    err.textContent = msg ? _t('ac.lastError') + msg : '';
+  }
+  const rb = $('#acRenew');
+  if (rb) { rb.disabled = !!j.inProgress || acBusy; rb.textContent = j.inProgress ? _t('ac.renewing') : _t('ac.renew'); }
+}
+async function saveAcme() {
+  const domain = $('#acDomain').value.trim();
+  if (!domain) { toast(_t('ac.toastNeedDomain'), true); return; }
+  const challenge = $('#acChallenge').value;
+  const dns = challenge === 'dns-01';
+  const body = {
+    mode: 'acme',
+    domain,
+    altNames: $('#acAltNames').value.split(',').map((x) => x.trim()).filter(Boolean),
+    email: $('#acEmail').value.trim(),
+    acmeDirectory: $('#acDirectory').value,
+    challenge,
+    dnsProvider: dns ? $('#acDnsProvider').value : '',
+    renewDaysBefore: Number($('#acRenewDaysBefore').value) || 30,
+    acmePort: Number($('#acAcmePort').value) || 80,
+  };
+  if (dns) body.dnsCredential = acCredFromInputs();
+  const switching = !(S && S.tls && S.tls.mode === 'acme');
+  if (switching && !confirm(_t('ac.warnTitle') + '\n\n' + _t('ac.warn') + '\n\n' + _t('ac.warnAsk'))) return;
+  try {
+    const j = await api('/api/admin/acme-config', body);
+    if (dns) acSessionCred = { [$('#acDnsProvider').value]: Object.values(acCredFromInputs()).find((x) => x && typeof x === 'string' && !/^(POST|PUT)$/.test(x)) || '' };
+    acDirty = false;
+    if (j && j.acme) { AC = j.acme; renderAcme(AC); }
+    toast(_t('ac.toastSaved'));
+    await refresh();
+  } catch (e) { toast(e.message, true); }
+}
+async function renewAcme() {
+  if (AC && AC.inProgress) return;
+  acBusy = true;
+  const rb = $('#acRenew');
+  if (rb) { rb.disabled = true; rb.textContent = _t('ac.renewing'); }
+  try {
+    const j = await api('/api/admin/acme-renew', {});
+    toast(j && j.ok ? _t('ac.toastRenewOk') : _t('ac.toastRenewFail'));
+  } catch (e) { toast(_t('ac.toastRenewFail') + e.message, true); }
+  finally { acBusy = false; await loadAcme(); }
+}
+$('#tlsMode').addEventListener('change', () => {
+  tlsDirty = true;
+  if ($('#tlsMode').value === 'acme' && !confirm(_t('ac.warnTitle') + '\n\n' + _t('ac.warn') + '\n\n' + _t('ac.warnAsk'))) {
+    $('#tlsMode').value = (S && S.tls && S.tls.mode) || 'self-signed';
+    tlsDirty = false;
+  }
+  syncAcmeVisibility();
+});
+['acDomain', 'acAltNames', 'acEmail', 'acDirectory', 'acChallenge', 'acDnsProvider', 'acDuckToken', 'acCfApiToken', 'acWhUrl', 'acWhToken', 'acWhMethod', 'acWhDomain', 'acRenewDaysBefore', 'acAcmePort'].forEach((id) => {
+  const el = $('#' + id);
+  if (el) el.addEventListener('input', () => { acDirty = true; if (id === 'acChallenge' || id === 'acDnsProvider') syncAcmeProviderFields(); });
+  if (el && el.tagName === 'SELECT') el.addEventListener('change', () => { acDirty = true; if (id === 'acChallenge' || id === 'acDnsProvider') syncAcmeProviderFields(); });
+});
+$('#acSave').addEventListener('click', () => void saveAcme());
+$('#acRenew').addEventListener('click', () => void renewAcme());
+$('#tlsSave').addEventListener('click', async () => {
+  if ($('#tlsMode').value === 'acme') { void saveAcme(); return; }
+  const mode = $('#tlsMode').value;
+  const body = {
+    mode,
+    certFile: $('#tlsCert').value.trim(),
+    keyFile: $('#tlsKey').value.trim(),
+    hostnames: $('#tlsHosts').value.split(',').map((x) => x.trim()).filter(Boolean),
+    allowPlaintext: !!$('#tlsPlain').checked,
+  };
+  if (mode === 'off' && !confirm(_t('tls.off') + '？')) return;
+  if (mode === 'off') body.confirmInsecure = true;
+  try {
+    await api('/api/admin/tls', body);
+    tlsDirty = false;
+    toast(_t('toast.tlsSaved'));
+    await refresh();
+  } catch (e) { toast(e.message, true); }
 });
 async function saveUpdPrefs() {
   try {
@@ -3120,7 +3510,7 @@ $('#credModal').addEventListener('click', (ev) => { if (ev.target === $('#credMo
 $('#tokenModal').addEventListener('click', (ev) => { if (ev.target === $('#tokenModal')) $('#tokenModal').classList.remove('open'); });
 
 if (!STATIC_MODE) { refresh().then(loadFirstRun); loadAddition(); } // R135m：静态预览模式跳过（演示数据已由 loadDemoView 填充）
-if (!STATIC_MODE) setInterval(() => { refresh(); if (activeTab === 'logs') loadLogs(); if (activeTab === 'expand' || activeTab === 'frelay') loadExpand(); if (activeTab === 'dht') loadDht(); if (activeTab === 'ports') loadPorts(); if (activeTab === 'update') loadUpdate(); }, 5000);
+if (!STATIC_MODE) setInterval(() => { refresh(); if (activeTab === 'logs') loadLogs(); if (activeTab === 'expand' || activeTab === 'frelay') loadExpand(); if (activeTab === 'tunnel') loadTunnels(); if (activeTab === 'overview') loadAcme(); if (activeTab === 'dht') loadDht(); if (activeTab === 'ports') loadPorts(); if (activeTab === 'update') loadUpdate(); }, 5000);
 if (STATIC_MODE) loadDemoView(); // 静态预览：填充演示数据（所有 let 声明之后执行）
 </script>
 </html>

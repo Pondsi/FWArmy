@@ -66,6 +66,10 @@ import {
   jiLuJian,
   warmyZhiWen,
 } from './dht.mjs';
+import { WsConn, isWsUpgrade, wsExtensionsAcceptable, writeHandshake, WS_CLOSE } from './ws.mjs';
+import { TunnelHub, normTunnelCfg, makeTunnelId, TUNNEL_CLOSE_REASONS } from './tunnel.mjs';
+import { createProbeService, normProbeCfg, probeIdentify, PROBE_PATH } from './probe.mjs';
+import { AcmeManager, createHttpChallengeStore, ACME_LETSENCRYPT_PROD, ACME_LETSENCRYPT_STAGING, ACME_GOOGLE_PROD, DNS_PROVIDERS } from './acme.mjs';
 
 /** 源码是 ESM、SEA 里是 CJS；import.meta.url 在 CJS 下为空，createRequire 改用 __filename/argv 兜底。 */
 const REQ_BASE = (() => {
@@ -168,7 +172,13 @@ const DEFAULTS = {
    *  off          明文 HTTP（只在用户显式确认后允许）
    * allowPlaintext=false 时，非回环来源的明文业务请求一律 426；回环始终允许（本机管理/ctl）。
    */
-  tls: { mode: 'self-signed', allowPlaintext: false, certFile: '', keyFile: '', hostnames: [] },
+  tls: {
+    mode: 'self-signed', allowPlaintext: false, certFile: '', keyFile: '', hostnames: [],
+    // ACME 自动证书（R177c）：手机浏览器对 wss:// 的不受信证书是静默失败，
+    // 没有"仍然继续"选项，所以 Web 隧道要让普通用户可用就必须有浏览器信任的证书。
+    domain: '', altNames: [], email: '', acmeDirectory: ACME_LETSENCRYPT_PROD,
+    challenge: 'http-01', dnsProvider: 'duckdns', renewDaysBefore: 30, acmePort: 80,
+  },
   /**
    * DHT 发现（默认强制开启，只做设备发现，消息仍走凭据通道）：
    *  - udpPorts 监听端口列表（默认 443 与 62666；测试可用 FWARMY_DHT_PORTS 覆盖）；
@@ -178,6 +188,21 @@ const DEFAULTS = {
    *  - retryBaseMs 为内部字段（config.json 可写，管理页不暴露）：锚点引导失败后的退避基值。
    */
   dht: { enabled: true, udpPorts: [443, 62666], addresses: [], anchors: [], routeByDht: true, retryBaseMs: 1000 },
+  /**
+   * Web 隧道（R177c）：FWArmy 只做**帧泵**——在「桌面 agent 的出站 WS」与「手机浏览器的 WS」
+   * 之间盲转发不透明二进制帧。不解析、不解密、不排队、不缓存、不落盘、不重传；
+   * 端到端保密由客户端的应用层 Noise 握手负责（FWArmy 没有密钥）。
+   * 与消息中继**分账隔离**：隧道超限只关隧道，绝不影响 /api/relay 与 /api/poll。
+   * 默认关闭；开启前管理页必须如实说明"本机会看到连接时间与流量大小，但看不到内容"。
+   */
+  tunnel: { enabled: false },
+  /**
+   * 入站可达性回拨（R337）：请一台公网侧的第三方**实际发起连接**来验证 host:port 是否真的可入站。
+   * 用途：① 修 FWArmy 自身 probeOwnAddress 的 NAT hairpin 假阴性（自己连自己在不支持回环的
+   * 路由器上必然失败）；② 让客户端拿到 inboundVerified 真值（STUN 只能证明"拿到了映射"，
+   * 不能证明"外部拨得进来"）。只探固定路径 /api/expand/identify，必须带 expectIdentityPub 挑战。
+   */
+  probe: { enabled: true },
   ports: DEFAULT_PORTS, // R133 多业务端口：默认监听 59599（中继）+ 58588（扩网）；不再自动顺延
   // R135g 附加内容库（会话提示消息）：最多 1000 条纯文字；每条中继凭据可绑定模式（关/随机/顺序/按比例）
   addition: { texts: [] },
@@ -804,14 +829,42 @@ function normExpand(raw) {
 function normTlsCfg(raw) {
   const d = DEFAULTS.tls;
   const t = raw && typeof raw === 'object' ? raw : {};
-  const mode = t.mode === 'off' || t.mode === 'user-cert' ? t.mode : 'self-signed';
+  const mode = t.mode === 'off' || t.mode === 'user-cert' || t.mode === 'acme' ? t.mode : 'self-signed';
+  const num = (v, lo, hi, def) => { const n = Number(v); return Number.isFinite(n) && n >= lo && n <= hi ? Math.floor(n) : def; };
+  const dirs = [ACME_LETSENCRYPT_PROD, ACME_LETSENCRYPT_STAGING, ACME_GOOGLE_PROD];
+  const dir = String(t.acmeDirectory || '').trim();
   return {
     mode,
     allowPlaintext: t.allowPlaintext === true,
     certFile: String(t.certFile || '').slice(0, 500),
     keyFile: String(t.keyFile || '').slice(0, 500),
     hostnames: Array.isArray(t.hostnames) ? t.hostnames.map((x) => String(x).slice(0, 253)).filter(Boolean).slice(0, 16) : d.hostnames,
+    domain: String(t.domain || '').trim().toLowerCase().slice(0, 253),
+    altNames: Array.isArray(t.altNames) ? t.altNames.map((x) => String(x).trim().toLowerCase().slice(0, 253)).filter(Boolean).slice(0, 8) : [],
+    email: String(t.email || '').trim().slice(0, 200),
+    // 只接受已知的三个公共 ACME 目录，避免被配置成任意 URL（SSRF 面）
+    acmeDirectory: dirs.includes(dir) ? dir : d.acmeDirectory,
+    challenge: t.challenge === 'dns-01' ? 'dns-01' : 'http-01',
+    dnsProvider: Object.prototype.hasOwnProperty.call(DNS_PROVIDERS, String(t.dnsProvider || '')) ? String(t.dnsProvider) : d.dnsProvider,
+    renewDaysBefore: num(t.renewDaysBefore, 1, 90, d.renewDaysBefore),
+    acmePort: num(t.acmePort, 1, 65535, d.acmePort),
   };
+}
+/**
+ * ACME 的 DNS 凭据单独归一化：**永不落明文到 config.json**，由 secret box 加密保存。
+ * 这里只负责形状校验，返回的对象仅供内存使用。
+ */
+function normDnsCredential(raw, provider) {
+  const t = raw && typeof raw === 'object' ? raw : {};
+  const s = (v, n) => String(v || '').trim().slice(0, n);
+  if (provider === 'duckdns') return { token: s(t.token, 200) };
+  if (provider === 'cloudflare') return { apiToken: s(t.apiToken, 300) };
+  if (provider === 'webhook') {
+    const url = s(t.url, 500);
+    // webhook 只允许 https，避免 DNS 凭据被明文发到中继端点
+    return { url: /^https:\/\//i.test(url) ? url : '', token: s(t.token, 300), method: t.method === 'PUT' ? 'PUT' : 'POST', domain: s(t.domain, 253) };
+  }
+  return {};
 }
 /** 端口列表归一化：去重/去非法/上限；空列表回默认。用于业务监听端口与 DHT UDP 端口。 */
 function normPorts(raw, def = DEFAULT_PORTS, max = 16) {
@@ -1309,6 +1362,8 @@ export async function startServer(options = {}) {
   cfg.accepting = cfg.accepting !== false;
   cfg.tls = normTlsCfg(cfgRaw && cfgRaw.tls);
   cfg.dht = normDhtCfg(cfgRaw && cfgRaw.dht);
+  cfg.tunnel = normTunnelCfg(cfgRaw && cfgRaw.tunnel);
+  cfg.probe = normProbeCfg(cfgRaw && cfgRaw.probe);
   // 自动重启配置规范化（intervalHours 1–100000 小时；nextAt 非未来时间戳清零）
   const arRaw = (cfgRaw && cfgRaw.autorestart) || {};
   const arH = Number(arRaw.intervalHours);
@@ -1699,12 +1754,20 @@ export async function startServer(options = {}) {
     log('INFO', `[fwarmy] 公网 IP 探测 ${family === 4 ? 'IPv4' : 'IPv6'} ${host}：未命中（${results.filter(Boolean).map((r) => `${r.src}=${r.ms}ms`).join(' / ')}）`);
     return '';
   }
+  /* 探测代次：并发探测时"最后发起的那次"才算数。
+   * 先发起但后完成的探测（典型是启动期的 fire-and-forget）如果照常写回，会用更旧的结果
+   * 覆盖更新的结果，导致 `at` 非单调回退、顶部条与 addrSelfHeal 读到过期地址。
+   * 因此每次调用先取号，写回前校验自己仍是最新号；不是则只返回本次实测值、不落缓存（stale:true）。 */
+  let probeEpoch = 0;
   async function probePublicIp() {
+    const myEpoch = ++probeEpoch;
     // R160 测试钩子：跳过 HTTPS 只走 UDP 兜底（verify 用，验证 socket 固定 family 的全链路）
     if (process.env.FWARMY_PROBE_FORCE_UDP === '1') {
       const f4 = await udpProbePublicIp(4);
       const f6 = await udpProbePublicIp(6);
-      lastPub = { ipv4: isV4(f4) ? f4 : '', ipv6: isV6(f6) ? f6 : '', at: Date.now(), via: f4 ? 'udp' : (f6 ? 'udp' : 'none') };
+      const res = { ipv4: isV4(f4) ? f4 : '', ipv6: isV6(f6) ? f6 : '', at: Date.now(), via: f4 ? 'udp' : (f6 ? 'udp' : 'none') };
+      if (myEpoch !== probeEpoch) return { ...res, defaultHost: res.ipv4 || res.ipv6, stale: true };
+      lastPub = res;
       try { syncAddrStates(); } catch { /* noop */ }
       log('INFO', `[fwarmy] 公网 IP 自动探测（强制 UDP）：IPv4=${lastPub.ipv4 || '无'} IPv6=${lastPub.ipv6 || '无'}`);
       return { ...lastPub, defaultHost: lastPub.ipv4 || lastPub.ipv6 };
@@ -1724,7 +1787,12 @@ export async function startServer(options = {}) {
     }
     if (!v6) { v6 = await udpProbePublicIp(6); if (isV6(v6)) v6via = 'udp'; }
     const v4b = v4 || v6; // 只有 v6 时也让默认地址可用
-    lastPub = { ipv4: v4, ipv6: v6, at: Date.now(), via: v4 || v6 ? (v4via === 'udp' || v6via === 'udp' ? 'udp+https' : 'https') : 'none' };
+    const res = { ipv4: v4, ipv6: v6, at: Date.now(), via: v4 || v6 ? (v4via === 'udp' || v6via === 'udp' ? 'udp+https' : 'https') : 'none' };
+    if (myEpoch !== probeEpoch) {
+      log('INFO', `[fwarmy] 公网 IP 自动探测：本次结果已被更晚发起的探测取代，不写回缓存（IPv4=${v4 || '无'} IPv6=${v6 || '无'}）`);
+      return { ...res, defaultHost: v4b, stale: true };
+    }
+    lastPub = res;
     // R157：探测完成后立即刷新对外地址缓存——否则 activeExternalAddr/内置凭据端点
     // 会一直用探测前生成的本机网卡 IP（addrSelfHeal 5 分钟才同步一次，太晚）
     try { syncAddrStates(); } catch { /* noop */ }
@@ -2363,15 +2431,58 @@ export async function startServer(options = {}) {
     if (r2.ok) return r2;
     return r1.error && r1.error.includes('identify') ? r1 : r2;
   }
-  /** 验证所有启用的手动对外地址：通过才用于宣告；失效自动回退自动兜底（R133 定时复查）。 */
-  async function checkExternalAddrs() {
+  /**
+   * 「他证」式对外地址校验（R337）：请已互信的 peer 从**公网侧**实测本机地址是否可入站。
+   *
+   * 为什么需要：`probeOwnAddress` 是自己连自己（NAT hairpin 自测）。很多家用路由器不支持
+   * hairpinning，于是"端口映射正确、外网完全可达"也会被判失败 → 该地址被标记无效 → 回退兜底。
+   * 典型现象：部署在 NAT 之后、又以公网域名对外宣告的站点，在自己那台机器上永远自测失败。
+   *
+   * 语义：**自测成功即通过；自测失败且允许代测时，请 1 个 peer 代测**，可达即通过，
+   * 并如实记录是哪种方式通过的（`via: 'self' | 'peer:<name>' | 'none'`）。
+   *
+   * **`allowPeer` 默认关闭时必须显式开启**：peer 代测是一次真实的跨网出站请求（最坏 6 秒），
+   * 因此**启动期绝不做**（否则启动窗口被拉长，会与启动期其它异步探测产生竞态，也会在每个
+   * 测试实例上反复敲第三方服务器）。只有 5 分钟周期自愈与管理员显式触发才走 peer 代测。
+   */
+  async function probeOwnAddressViaPeers(host, port, opts = {}) {
+    const self = await probeOwnAddress(host, port);
+    if (self.ok) return { reachable: true, via: 'self', ms: self.ms, peers: [], selfError: '' };
+    const allowPeer = opts.allowPeer === true && process.env.FWARMY_NO_PEER_ADDR_PROBE !== '1';
+    const peers = allowPeer ? expand.outbound.filter((x) => x.enabled).slice(0, 1) : [];
+    const attempts = [];
+    for (const p of peers) {
+      try {
+        const r = await peerCall(p, '/api/expand/probe-inbound', {
+          method: 'POST', timeoutMs: 6_000,
+          payload: { host, port, expectIdentityPub: expand.identity.pub, timeoutMs: 5000 },
+        });
+        const j = r.json || {};
+        attempts.push({ name: p.name, status: r.status, reachable: j.reachable === true, reason: j.reason || j.error || '' });
+        if (r.status === 200 && j.ok === true && j.reachable === true) {
+          return { reachable: true, via: 'peer:' + p.name, ms: j.ms || 0, peers: attempts, selfError: self.error || '' };
+        }
+      } catch (e) {
+        attempts.push({ name: p.name, status: 0, reachable: false, reason: String((e && e.message) || e).slice(0, 80) });
+      }
+    }
+    return {
+      reachable: false, via: 'none', error: self.error || 'unreachable', selfError: self.error || '',
+      peers: attempts, peerProbeSkipped: !allowPeer,
+    };
+  }
+  /** 验证所有启用的手动对外地址：通过才用于宣告；失效自动回退自动兜底（R133 定时复查）。
+   *  `allowPeer` 见 probeOwnAddressViaPeers 注释——启动期传 false，周期自愈传 true。 */
+  async function checkExternalAddrs(opts = {}) {
     for (const a of addrStates) {
       if (!a.manual || !a.enabled) continue;
-      const r = await probeOwnAddress(a.host, a.port);
-      a.valid = r.ok;
+      // R337：自测（hairpin）失败时**仅在允许代测的调用路径上**请 peer 从公网侧代测
+      const r = await probeOwnAddressViaPeers(a.host, a.port, { allowPeer: opts.allowPeer === true });
+      a.valid = r.reachable;
+      a.via = r.via || '';
       a.lastCheckAt = Date.now();
-      a.lastError = r.ok ? '' : r.error;
-      log(r.ok ? 'INFO' : 'WARN', `[dht] 对外地址 ${a.host}:${a.port} ${r.ok ? '验证通过，宣告优先使用' : '验证失败（' + r.error + '）'}`);
+      a.lastError = r.reachable ? '' : (r.error || 'unreachable');
+      log(r.reachable ? 'INFO' : 'WARN', `[dht] 对外地址 ${a.host}:${a.port} ${r.reachable ? '验证通过（' + r.via + '），宣告优先使用' : '验证失败（' + (r.error || '') + '）'}`);
     }
   }
   /** R135 定时自检：没有任何生效的对外地址（手动全失效/暂停 + 自动兜底全暂停）时，自动恢复启用全部兜底；随后复查手动地址。 */
@@ -2383,7 +2494,7 @@ export async function startServer(options = {}) {
       log('WARN', '[dht] 对外地址全部失效，已自动启用全部自动兜底');
       syncAddrStates();
     }
-    await checkExternalAddrs();
+    await checkExternalAddrs({ allowPeer: true });
   }
   const addrCheckTimer = setInterval(() => { void addrSelfHeal(); }, MANUAL_ADDR_CHECK_MS);
   addrCheckTimer.unref();
@@ -2668,9 +2779,31 @@ export async function startServer(options = {}) {
     };
   }
 
-  /* ── TLS（默认自签 + 指纹固定；用户证书；显式关闭）──────────────── */
+  /* ── TLS（默认自签 + 指纹固定；用户证书；ACME 自动证书；显式关闭）──────────────── */
+  /**
+   * ACME 模式下把已签发的证书恢复到 TLS_DIR，复用下面"有效则复用"的既有逻辑。
+   * 还没签发过（或剩余有效期不足 7 天）时会先生成自签证书保证服务能启动，
+   * 签发成功后由 onCert 钩子热加载替换——**任何情况下都不会因为 ACME 失败而启动不了**。
+   */
+  function restoreAcmeCertToDisk() {
+    const r = acmeManager.restore();
+    if (!r) return null;
+    try {
+      fs.mkdirSync(TLS_DIR, { recursive: true });
+      fs.writeFileSync(path.join(TLS_DIR, 'cert.pem'), r.certPem, { mode: 0o600 });
+      fs.writeFileSync(path.join(TLS_DIR, 'key.pem'), secret.seal(r.keyPem, 'tls.key'), { mode: 0o600 });
+      log('INFO', `[acme] 已恢复证书（指纹 ${r.fingerprint.slice(0, 16)}…，有效期至 ${new Date(r.notAfter).toISOString()}）`);
+      return r;
+    } catch (e) {
+      log('WARN', '[acme] 恢复证书到磁盘失败：' + String((e && e.message) || e).slice(0, 120));
+      return null;
+    }
+  }
   function loadOrCreateTls() {
     if (cfg.tls.mode === 'off') return null;
+    if (cfg.tls.mode === 'acme') {
+      if (!restoreAcmeCertToDisk()) log('WARN', '[acme] 尚无可用证书，本次启动先用自签证书；签发成功后自动热加载（手机浏览器需要 ACME 证书才能连隧道）');
+    }
     let certPem = '', keyPem = '', certPath = '';
     if (cfg.tls.mode === 'user-cert') {
       if (!cfg.tls.certFile || !cfg.tls.keyFile) throw new Error('user-cert 需要同时配置 certFile 与 keyFile');
@@ -3161,7 +3294,8 @@ export async function startServer(options = {}) {
       return send(res, status, { ok: false, error, instanceId: expand.instanceId, ...extra });
     };
     if (!isMessageId(msgId)) return fail(400, 'bad-msg-id');
-    if (!to || !bytes || bytes > cfg.maxEnvelope) return fail(400, 'bad-envelope');
+    if (!to || !bytes) return fail(400, 'bad-envelope', { maxEnvelope: cfg.maxEnvelope, got: bytes });
+    if (bytes > cfg.maxEnvelope) return fail(400, 'bad-envelope', { maxEnvelope: cfg.maxEnvelope, got: bytes, oversized: true });
     if (!Number.isFinite(createdAt) || Math.abs(now() - createdAt) > MESSAGE_WINDOW_MS) return fail(400, 'bad-created-at');
     // R135g F中继完整性检查：转来的报文必须已带附加内容或密封标记（否则 = 旧版本/被改造上游，直接丢弃）；F中继任何情况不添加。
     const jAddition = typeof j.addition === 'string' && j.addition ? j.addition : null;
@@ -3222,13 +3356,77 @@ export async function startServer(options = {}) {
       port: boundPort || opt.port, tls: tlsPublicView(false), msgPolicy: { replayMaxPasses: REPLAY_MAX_PASSES, windowMs: MESSAGE_WINDOW_MS },
     });
   }
-  /** 不鉴权的指纹引导端点：只给实例 ID/版本/证书指纹，不含任何凭据或消息。 */
-  function handleExpandIdentify(req, res) {
+  /** 不鉴权的指纹引导端点：只给实例 ID/版本/证书指纹，不含任何凭据或消息。
+   *  R337 §1.6：支持可选 nonce —— 回拨方可用它验证"对方真的持有该身份私钥"，
+   *  而不是只会回显一个公开的 identityPub（防身份回显欺骗）。 */
+  function handleExpandIdentify(req, res, nonce = '') {
+    const n = String(nonce || '').replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 64);
+    let sig = '';
+    if (n && identityKey) {
+      try { sig = crypto.sign(null, Buffer.from('fwarmy-probe|v1|' + n, 'utf8'), identityKey).toString('base64'); } catch { sig = ''; }
+    }
     return send(res, 200, {
       ok: true, instanceId: expand.instanceId, product: PRODUCT, version: VERSION,
       port: boundPort || opt.port, tls: tlsPublicView(false), identityPub: expand.identity.pub,
+      ...(n ? { nonce: n, sig } : {}),
       msgPolicy: { replayMaxPasses: REPLAY_MAX_PASSES, windowMs: MESSAGE_WINDOW_MS, maxRoute: MAX_ROUTE },
     });
+  }
+
+  /**
+   * 入站可达性回拨（R337）：由本机从**公网侧**实际发起一次连接，如实回报目标是否可入站。
+   * 用被扩网凭据鉴权（与 /api/expand/relay 同一套），六条防滥用要求见 probe.mjs 顶部注释。
+   */
+  async function handleExpandProbeInbound(req, res) {
+    const cred = expandCred(req);
+    if (!cred) {
+      const ip = String(req.socket.remoteAddress || '').slice(0, 80);
+      if (!unauthRateOk(ip)) return send(res, 429, { ok: false, error: 'rate-limit', instanceId: expand.instanceId });
+      return send(res, 401, { ok: false, error: 'expand-credential-required' });
+    }
+    if (cred.expiresAt && now() > cred.expiresAt) return send(res, 401, { ok: false, error: 'credential-expired', instanceId: expand.instanceId });
+    let j;
+    try { j = await body(req, 4096); } catch { return send(res, 400, { ok: false, error: 'bad-json' }); }
+    const r = await probeService.handle({
+      body: j, credId: cred.id,
+      ip: String(req.socket.remoteAddress || '').slice(0, 80),
+    });
+    cred.lastAt = now(); cred.lastResult = r.reachable ? 'probe-reachable' : ('probe-' + (r.reason || r.error || 'failed'));
+    markExpandDirty();
+    // 状态码要如实反映"请求本身有问题"还是"探测完成了但目标不可达"：
+    // 后者是**正常结果**（200 + reachable:false），前者必须是 4xx，否则客户端无法区分。
+    const status = r.ok === false
+      ? (r.error === 'rate-limit' ? 429 : (r.error === 'probe-disabled' ? 503 : 400))
+      : (r.reason === 'blocked-by-policy' ? 400 : 200);
+    return send(res, status, { ...r, instanceId: expand.instanceId });
+  }
+
+  /** 隧道开通：业务凭据 + Ed25519 签名（canonical `tunnel-open|{agentPub}|{ttlSec}|{ts}`，
+   *  验签公钥就是 agentPub 本身——即桌面 agent 自己的身份，不借用凭据身份）。 */
+  function handleTunnelOpen(req, res, c, j) {
+    const agentPub = String(j.agentPub || '');
+    const ttlSec = Math.floor(Number(j.ttlSec) || cfg.tunnel.ttlSecDefault);
+    if (!/^[A-Za-z0-9+/=]{20,200}$/.test(agentPub)) return send(res, 400, { ok: false, error: 'bad-agent-pub' });
+    if (!shiJianOk(j.ts)) return send(res, 401, { ok: false, error: 'bad-signature' });
+    if (!yanQianMing(agentPub, `tunnel-open|${agentPub}|${ttlSec}|${j.ts}`, j.sig)) return send(res, 401, { ok: false, error: 'bad-signature' });
+    const r = tunnelHub.open({ agentPub, ttlSec, credId: c.id });
+    if (!r.ok) return send(res, r.error === 'tunnel-limit' ? 503 : 400, { ok: false, error: r.error });
+    return send(res, 200, { ok: true, tid: r.tid, expiresAt: r.expiresAt, ttlSec: r.ttlSec, clamped: r.clamped === true, ttlSecMax: r.ttlSecMax, wssPath: '/api/tunnel/peer', agentPath: '/api/tunnel/agent', maxFrameBytes: cfg.tunnel.maxFrameBytes });
+  }
+
+  /** 隧道续期：单独端点、单独 canonical（`tunnel-renew|{tid}|{ttlSec}|{ts}`），避免与开通混淆。
+   *  tid 与 agentPub 绑定：**用请求里声称的 agentPub 验签**，再由 renew() 比对该 tid 登记的那把，
+   *  两者不一致就拒绝——防 tid 泄露后被他人接管。 */
+  function handleTunnelRenew(req, res, c, j) {
+    const tid = String(j.tid || '');
+    const agentPub = String(j.agentPub || '');
+    const ttlSec = Math.floor(Number(j.ttlSec) || cfg.tunnel.ttlSecDefault);
+    if (!/^[0-9a-f]{32}$/.test(tid)) return send(res, 400, { ok: false, error: 'bad-tid' });
+    if (!shiJianOk(j.ts)) return send(res, 401, { ok: false, error: 'bad-signature' });
+    if (!yanQianMing(agentPub, `tunnel-renew|${tid}|${ttlSec}|${j.ts}`, j.sig)) return send(res, 401, { ok: false, error: 'bad-signature' });
+    const r = tunnelHub.renew({ tid, ttlSec, agentPub });
+    if (!r.ok) return send(res, r.error === 'unknown-tunnel' ? 404 : 403, { ok: false, error: r.error });
+    return send(res, 200, { ok: true, expiresAt: r.expiresAt, ttlSec: r.ttlSec, clamped: r.clamped === true, ttlSecMax: r.ttlSecMax });
   }
 
   // ── 本机管理面边界：回环直连 + Host 回环名 + 同源/无 Origin + JSON ──
@@ -4861,6 +5059,76 @@ export async function startServer(options = {}) {
         note: '锚点无需凭证：其他 FWArmy 在「手动锚点」里添加任一地址即可引导到本机（发现≠授权，消息仍走凭据通道）；本机仍是完整服务器（中继/F中继照常）。',
       });
     }
+    /* ── Web 隧道管理面（R177c）：仅回环，与其余 /api/admin/* 同一道边界 ── */
+    if (req.method === 'GET' && p === '/api/admin/tunnels') return send(res, 200, { ok: true, ...tunnelHub.view(), closeReasons: TUNNEL_CLOSE_REASONS });
+    if (req.method === 'POST' && p === '/api/admin/tunnel-revoke') {
+      const j = await body(req).catch(() => ({}));
+      // 列表回显的是截断 tid，撤销按「完整 tid 或唯一前缀」解析；前缀歧义 → 409，格式非法 → 400
+      const r = tunnelHub.revokeByDisplay(String(j.tid || ''));
+      if (!r.ok) {
+        const code = r.error === 'bad-tid' ? 400 : r.error === 'ambiguous-tid' ? 409 : 404;
+        return send(res, code, { ok: false, error: r.error });
+      }
+      return send(res, 200, { ok: true, tunnels: tunnelHub.view() });
+    }
+    if (req.method === 'POST' && p === '/api/admin/tunnel-config') {
+      const j = await body(req).catch(() => ({}));
+      const next = normTunnelCfg({ ...cfg.tunnel, ...j });
+      // 关闭隧道时优雅断开全部连接（关闭码 4003 revoked，外壳据此提示"已被服务端关闭"）
+      const wasEnabled = cfg.tunnel.enabled;
+      cfg.tunnel = next;
+      if (!saveCfg()) return send(res, 500, { ok: false, error: 'persist-failed' });
+      if (wasEnabled && !next.enabled) tunnelHub.closeAll(WS_CLOSE.REVOKED, 'revoked');
+      log('INFO', `隧道配置已保存 enabled=${next.enabled} maxTunnels=${next.maxTunnels} maxFrameBytes=${next.maxFrameBytes}`);
+      return send(res, 200, { ok: true, tunnel: tunnelHub.view() });
+    }
+    /* ── ACME 自动证书管理面（F1）── */
+    if (req.method === 'GET' && p === '/api/admin/acme') {
+      return send(res, 200, {
+        ok: true, ...acmeManager.view(),
+        acmePortListening: !!acmeHttpSrv,
+        providers: Object.entries(DNS_PROVIDERS).map(([k, v]) => ({ id: k, label: v.label })),
+        directories: [{ id: ACME_LETSENCRYPT_PROD, label: "Let's Encrypt（正式）" }, { id: ACME_LETSENCRYPT_STAGING, label: "Let's Encrypt（测试）" }, { id: ACME_GOOGLE_PROD, label: 'Google Trust Services' }],
+        dnsCredentialSet: Object.keys(acmeDnsCredential).some((k) => !!acmeDnsCredential[k]),
+        challengePending: acmeChallenges.size(),
+        warning: '切换到 ACME 后证书指纹会改变，且每次续期都会再变一次。已固定本机指纹（pin）的对端会在续期后失联——请让它们改用「域名 + 系统 CA 校验（verify）」模式。',
+      });
+    }
+    if (req.method === 'POST' && p === '/api/admin/acme-config') {
+      const j = await body(req).catch(() => ({}));
+      const prev = cfg.tls;
+      const next = normTlsCfg({ ...cfg.tls, ...j, mode: j.mode === undefined ? cfg.tls.mode : j.mode });
+      if (next.mode === 'acme' && !next.domain) return send(res, 400, { ok: false, error: 'domain-required', hint: 'acme 模式必须填写域名' });
+      if (next.mode === 'acme' && next.challenge === 'dns-01' && j.dnsCredential && !saveAcmeDnsCredential(normDnsCredential(j.dnsCredential, next.dnsProvider))) {
+        return send(res, 500, { ok: false, error: 'persist-failed' });
+      }
+      cfg.tls = next;
+      if (!saveCfg()) { cfg.tls = prev; return send(res, 500, { ok: false, error: 'persist-failed' }); }
+      loadAcmeDnsCredential();
+      let listener = { ok: true, skipped: true };
+      if (next.mode === 'acme') {
+        listener = await startAcmeHttpListener();
+        acmeManager.startScheduler();
+      } else {
+        stopAcmeHttpListener();
+        acmeManager.stopScheduler();
+      }
+      log('INFO', `TLS 配置已保存 mode=${next.mode} domain=${next.domain || '-'} challenge=${next.challenge}`);
+      return send(res, 200, { ok: true, acme: acmeManager.view(), acmePortListening: !!acmeHttpSrv, http01: listener, restartRequired: true, hint: '证书签发/更换后需要重启才能让新的 TLS 上下文在所有端口生效；续期走热加载不需要重启' });
+    }
+    if (req.method === 'POST' && p === '/api/admin/acme-renew') {
+      if (cfg.tls.mode !== 'acme') return send(res, 400, { ok: false, error: 'acme-not-enabled' });
+      const r = await acmeManager.renew();
+      return send(res, r.ok ? 200 : 502, { ok: !!r.ok, ...(r.ok ? { fingerprint: r.fingerprint, notAfter: r.notAfter } : { error: r.error }), acme: acmeManager.view() });
+    }
+    /* ── 入站回拨：本机视角的自检 + 请 peer 代测（修 hairpin 假阴性）── */
+    if (req.method === 'GET' && p === '/api/admin/probe') return send(res, 200, { ok: true, ...probeService.view() });
+    if (req.method === 'POST' && p === '/api/admin/probe-self') {
+      const j = await body(req).catch(() => ({}));
+      const adv = activeExternalAddr();
+      const r = await probeOwnAddressViaPeers(String(j.host || adv.host), Number(j.port || adv.port), { allowPeer: true });
+      return send(res, 200, { ok: true, ...r });
+    }
     if (req.method === 'POST' && p === '/api/admin/security-gc') {
       const r = pruneSecurity(now());
       if (!saveSecurity()) return send(res, 500, { ok: false, error: 'persist-failed' });
@@ -5107,6 +5375,93 @@ export async function startServer(options = {}) {
       } catch { /* noop */ }
     }
   }
+  /* ── Web 隧道帧泵 / 入站回拨 / ACME 自动证书（R177c、R337）─────────────────
+   * 三者都刻意做成"有界且可关"：隧道默认关闭；回拨只探固定路径且必须带挑战；
+   * ACME 续期失败绝不中断正在使用的证书。
+   * ─────────────────────────────────────────────────────────────────────── */
+  const tunnelHub = new TunnelHub({
+    cfg: () => cfg.tunnel,
+    log,
+    newTunnelId: () => makeTunnelId(),
+    frozen: () => !cfg.accepting || !!updateFreeze,
+  });
+  /** HTTPS 服务器句柄（在后面创建）；ACME 续期成功后用它热加载新证书，避免重启进程。 */
+  let httpsSrvRef = null;
+  const probeService = createProbeService({ cfg: () => cfg.probe, log });
+  const acmeChallenges = createHttpChallengeStore();
+  const acmeFile = (name) => path.join(TLS_DIR, name);
+  const acmeManager = new AcmeManager({
+    cfg: () => ({ ...cfg.tls, dnsCredential: acmeDnsCredential }),
+    load: (name) => { try { const raw = fs.readFileSync(acmeFile(name), 'utf8'); return raw.startsWith('enc:v1:') ? secret.open(raw, 'acme.' + name) : raw; } catch { return null; } },
+    save: (name, value) => {
+      try {
+        fs.mkdirSync(TLS_DIR, { recursive: true });
+        fs.writeFileSync(acmeFile(name), secret.seal(String(value), 'acme.' + name), { mode: 0o600 });
+        return true;
+      } catch (e) { log('ERROR', '[acme] 保存 ' + name + ' 失败：' + String((e && e.message) || e).slice(0, 120)); return false; }
+    },
+    httpChallengeStore: acmeChallenges,
+    log,
+    onCert: ({ certPem, keyPem, fingerprint }) => {
+      // 热加载：不重启进程，不中断已有连接
+      try {
+        if (httpsSrvRef && httpsSrvRef.setSecureContext) {
+          httpsSrvRef.setSecureContext({ key: keyPem, cert: certPem, minVersion: 'TLSv1.2', ticketKeys, sessionTimeout: 3600 });
+          if (tlsInfo) tlsInfo = { ...tlsInfo, certPem, keyPem, fingerprint, source: 'acme' };
+          log('INFO', '[acme] 新证书已热加载，指纹 ' + fingerprint.slice(0, 16) + '…（已固定旧指纹的对端需要更新，或改用 verify 模式）');
+          syncAddrStates();
+        }
+      } catch (e) { log('ERROR', '[acme] 热加载失败（继续使用旧证书）：' + String((e && e.message) || e).slice(0, 160)); }
+    },
+  });
+  /** DNS-01 的凭据：明文只存在于内存，从加密文件读取，绝不写进 config.json 或日志。 */
+  let acmeDnsCredential = {};
+  function loadAcmeDnsCredential() {
+    try {
+      const raw = fs.readFileSync(acmeFile('acme.dns.json'), 'utf8');
+      const txt = raw.startsWith('enc:v1:') ? secret.open(raw, 'acme.dns') : raw;
+      acmeDnsCredential = normDnsCredential(JSON.parse(txt), cfg.tls.dnsProvider);
+    } catch { acmeDnsCredential = {}; }
+  }
+  function saveAcmeDnsCredential(obj) {
+    try {
+      fs.mkdirSync(TLS_DIR, { recursive: true });
+      fs.writeFileSync(acmeFile('acme.dns.json'), secret.seal(JSON.stringify(obj), 'acme.dns'), { mode: 0o600 });
+      acmeDnsCredential = obj;
+      return true;
+    } catch (e) { log('ERROR', '[acme] DNS 凭据保存失败：' + String((e && e.message) || e).slice(0, 120)); return false; }
+  }
+  /** HTTP-01 挑战服务器：只在 acme 模式且 challenge=http-01 时监听，且只服务那一个路径。 */
+  let acmeHttpSrv = null;
+  async function startAcmeHttpListener() {
+    stopAcmeHttpListener();
+    if (cfg.tls.mode !== 'acme' || cfg.tls.challenge !== 'http-01') return { ok: true, skipped: true };
+    const port = cfg.tls.acmePort;
+    const srv = http.createServer((req, res) => {
+      const u = new URL(req.url || '/', 'http://x');
+      const m = /^\/\.well-known\/acme-challenge\/([A-Za-z0-9_-]{1,128})$/.exec(u.pathname);
+      if (!m) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not-found'); return; }
+      const v = acmeChallenges.get(m[1]);
+      if (!v) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not-found'); return; }
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end(v);
+    });
+    guardServer(srv);
+    const r = await new Promise((resolve) => {
+      const onErr = (e) => { srv.off('listening', onOk); resolve({ ok: false, error: e && e.code === 'EADDRINUSE' ? 'occupied' : String((e && e.message) || e).slice(0, 120) }); };
+      const onOk = () => { srv.off('error', onErr); resolve({ ok: true }); };
+      srv.once('error', onErr);
+      srv.once('listening', onOk);
+      srv.listen(port, opt.host);
+    });
+    if (r.ok) { acmeHttpSrv = srv; log('INFO', `[acme] HTTP-01 挑战监听已启动 tcp=${port}`); }
+    else { try { srv.close(); } catch { /* noop */ } log('ERROR', `[acme] HTTP-01 挑战端口 ${port} 监听失败：${r.error}（改用 dns-01 可绕过端口要求）`); }
+    return r;
+  }
+  function stopAcmeHttpListener() {
+    if (acmeHttpSrv) { try { acmeHttpSrv.close(); } catch { /* noop */ } try { acmeHttpSrv.closeAllConnections && acmeHttpSrv.closeAllConnections(); } catch { /* noop */ } acmeHttpSrv = null; }
+  }
+
   const requestListener = async (req, res) => {
     const t0 = Date.now();
     let u;
@@ -5138,11 +5493,16 @@ export async function startServer(options = {}) {
           version: (process.env.FWARMY_UPDATE_TEST === '1' && process.env.FWARMY_FAKE_VERSION) ? process.env.FWARMY_FAKE_VERSION : VERSION,
           accepting: cfg.accepting, instanceId: expand.instanceId, dataDirHash,
           presenceTtlMs: cfg.presenceTtlMs, secure: !!req.socket.encrypted, tls: tlsPublicView(false),
+          // R177b/R337：服务器实际执行的协议参数，让客户端能做真实预检而不用硬编码默认值。
+          // maxEnvelope 是可配的（1 KiB–16 MiB），此前客户端没有任何发现途径。
+          msgPolicy: { maxEnvelope: cfg.maxEnvelope, replayMaxPasses: REPLAY_MAX_PASSES, windowMs: MESSAGE_WINDOW_MS, presenceTtlMs: cfg.presenceTtlMs, maxRoute: MAX_ROUTE },
+          tunnel: tunnelHub.publicView(),
           tray: trayStatus(), // R146：托盘状态（fwarmy-tray.ps1 写入 tray-state.json），诊断「看不到图标」的原因
         });
       }
       // 指纹引导：不鉴权、不返回凭据；客户端先拿到指纹，用户确认后才发 Authorization。
-      if (req.method === 'GET' && u.pathname === '/api/expand/identify') return handleExpandIdentify(req, res);
+      // 可选 nonce（R337 §1.6）：让回拨方能验证"对方真的持有该身份私钥"，而不是只会回显公钥。
+      if (req.method === 'GET' && u.pathname === '/api/expand/identify') return handleExpandIdentify(req, res, u.searchParams.get('nonce') || '');
 
       // 明文防线：默认只允许回环明文；其它来源必须 TLS（防止凭据/信封被嗅探）。
       if (!req.socket.encrypted && !isLoopback(req) && !cfg.tls.allowPlaintext) {
@@ -5156,6 +5516,8 @@ export async function startServer(options = {}) {
       // 扩网端点用自己的「被扩网凭据」，不使用普通业务凭据。
       if (req.method === 'POST' && u.pathname === '/api/expand/relay') return await handleExpandRelay(req, res);
       if (req.method === 'GET' && u.pathname === '/api/expand/ping') return handleExpandPing(req, res);
+      // 入站可达性回拨（R337）：请本机从公网侧实测某个 host:port 是否真的能拨进来。
+      if (req.method === 'POST' && u.pathname === '/api/expand/probe-inbound') return await handleExpandProbeInbound(req, res);
 
       c = cred(req);
       if (!c) {
@@ -5171,6 +5533,10 @@ export async function startServer(options = {}) {
       }
       const g0 = gate(c);
       if (!g0.ok) return fail(g0.code, g0.error, { scope: g0.scope, limit: g0.limit, used: g0.used });
+
+      // Web 隧道控制面（R177c）：开通与续期。数据面走 WS upgrade，不在这里。
+      if (req.method === 'POST' && u.pathname === '/api/tunnel/open') return handleTunnelOpen(req, res, c, j);
+      if (req.method === 'POST' && u.pathname === '/api/tunnel/renew') return handleTunnelRenew(req, res, c, j);
 
       if (req.method === 'GET' && u.pathname === '/api/lookup') {
         const v = ren.get(String(u.searchParams.get('did') || ''));
@@ -5239,7 +5605,10 @@ export async function startServer(options = {}) {
         if (updateFreeze) return fail(503, 'updating');
         const to = String(j.to || '').slice(0, 200), env = String(j.envelope || '');
         const bytes = Buffer.byteLength(env, 'utf8');
-        if (!to || !bytes || bytes > cfg.maxEnvelope) return fail(400, 'bad-envelope');
+        // 带上真实上限与实际大小：客户端多站并行时各站 maxEnvelope 可以不同，
+        // 且管理页可运行时改配置，所以**错误响应里的值才是权威的**（/api/health 的是缓存值）。
+        if (!to || !bytes) return fail(400, 'bad-envelope', { maxEnvelope: cfg.maxEnvelope, got: bytes });
+        if (bytes > cfg.maxEnvelope) return fail(400, 'bad-envelope', { maxEnvelope: cfg.maxEnvelope, got: bytes, oversized: true });
         // R135g：客户端方向不允许携带附加内容/密封字段（异常即弃，防注入）
         if (j.addition !== undefined || j.additionLocked !== undefined) return fail(400, 'addition-not-allowed');
         // 消息身份必须由客户端显式给出：不带 msgId（缺失/空串）视为不合规消息，直接丢弃，不做信封哈希兜底。
@@ -5339,6 +5708,62 @@ export async function startServer(options = {}) {
     s.keepAliveTimeout = 30_000;
     s.headersTimeout = 31_000;
     guardServer(s);
+  }
+  httpsSrvRef = httpsSrv;
+
+  /**
+   * WebSocket 升级：只服务 Web 隧道的数据面（R177c）。
+   *  - `/api/tunnel/agent`：桌面侧，要求业务凭据 + Ed25519 签名（canonical `tunnel-agent|{tid}|{ts}`，
+   *    验签公钥 = 该 tid 登记的 agentPub）；
+   *  - `/api/tunnel/peer`：手机浏览器侧，**匿名可连**（浏览器无法给 WS 设置 Authorization 头），
+   *    授权在应用层由配对码 + Noise 握手完成；因此这里必须做枚举防护（限速 + 失败封禁 + 统一关闭码）。
+   * 握手成功后 FWArmy 只在两条连接之间**盲转发二进制帧**，不解析、不落盘、不排队。
+   */
+  function handleUpgrade(req, socket) {
+    const deny = () => { try { socket.destroy(); } catch { /* noop */ } };
+    try {
+      if (!cfg.tunnel.enabled || !cfg.accepting || updateFreeze) return deny();
+      if (!isWsUpgrade(req) || !wsExtensionsAcceptable(req)) return deny();
+      // 明文防线与 HTTP 一致：非回环的明文升级一律拒绝
+      const loop = String(socket.remoteAddress || '').startsWith('127.') || socket.remoteAddress === '::1' || socket.remoteAddress === '::ffff:127.0.0.1';
+      if (!socket.encrypted && !loop && !cfg.tls.allowPlaintext) return deny();
+      let u;
+      try { u = new URL(req.url || '/', 'http://x'); } catch { return deny(); }
+      const tid = String(u.searchParams.get('tid') || '');
+      if (!/^[0-9a-f]{32}$/.test(tid)) return deny();
+
+      if (u.pathname === '/api/tunnel/agent') {
+        const c = cred(req);
+        if (!c) return deny();
+        const t = tunnelHub.tunnels.get(tid);
+        if (!t) return deny();
+        const ts = u.searchParams.get('ts'), sig = u.searchParams.get('sig');
+        if (!shiJianOk(ts) || !yanQianMing(t.agentPub, `tunnel-agent|${tid}|${ts}`, sig)) return deny();
+        if (!writeHandshakeOk(socket, req)) return deny();
+        tunnelHub.attachAgent({ tid, socket, agentPub: t.agentPub, req });
+        return;
+      }
+      if (u.pathname === '/api/tunnel/peer') {
+        if (!writeHandshakeOk(socket, req)) return deny();
+        tunnelHub.attachPeer({ tid, socket, ip: String(socket.remoteAddress || '').slice(0, 80) });
+        return;
+      }
+      return deny();
+    } catch { return deny(); }
+  }
+  /** 写 101 响应；失败返回 false（socket 已不可用）。成功后打标记，
+   *  使 TunnelHub 在拒绝该连接时能发出标准关闭帧（而不是直接销毁），外壳才能给出准确提示。 */
+  function writeHandshakeOk(socket, req) {
+    try { writeHandshake(socket, req); socket.__wsHandshaked = true; return true; } catch { return false; }
+  }
+  for (const s of [httpSrv, httpsSrv]) {
+    if (!s) continue;
+    s.on('upgrade', (req, socket, head) => {
+      // 隧道不需要预读数据；若有前置字节直接丢弃（帧泵从握手后第一帧开始）
+      if (head && head.length) { try { socket.unshift(head); } catch { /* noop */ } }
+      socket.on('error', () => { /* 连接级错误不影响服务 */ });
+      handleUpgrade(req, socket);
+    });
   }
   /**
    * 同一端口按首字节分流（0x16=TLS），这样管理页/旧客户端仍能走回环 HTTP，
@@ -5524,9 +5949,24 @@ export async function startServer(options = {}) {
   // 先验证手动对外地址再启动节点：首次发布的记录就用最终宣告地址（避免先用自动地址发布后被手动覆盖）。
   void (async () => {
     syncAddrStates();
-    await checkExternalAddrs();
+    // 启动期只做快速自测：peer 代测是一次真实的跨网出站请求（最坏 6 秒），放进启动路径会
+    // 拉长启动窗口、与启动期 fire-and-forget 的 probePublicIp() 竞态，并让每个实例（含测试
+    // 实例）反复去敲第三方服务器。代测交给 5 分钟周期自愈与管理员显式触发。
+    await checkExternalAddrs({ allowPeer: false });
     const r = await dhtStart();
     if (!r.ok) log('WARN', '[dht] 启动失败：' + (r.error || ''));
+    /* ── ACME 自动证书 + Web 隧道帧泵启动 ──────────────────────────────
+     * ACME 签发是异步的，**绝不阻塞启动**：失败就继续用现有证书并如实记录原因。 */
+    if (cfg.tls.mode === 'acme') {
+      loadAcmeDnsCredential();
+      await startAcmeHttpListener();
+      acmeManager.startScheduler();
+      if (acmeManager.needsRenewal()) void acmeManager.renew();
+    }
+    if (cfg.tunnel.enabled) {
+      log('INFO', `[tunnel] 帧泵已启用：上限 ${cfg.tunnel.maxTunnels} 条隧道、单帧 ${cfg.tunnel.maxFrameBytes} 字节、每隧道 ${Math.round(cfg.tunnel.tunnelBytesPerMin / 1048576)} MiB/min`);
+      log('INFO', '[tunnel] 本机只在两条 WebSocket 之间盲转发密文帧：不解析、不排队、不落盘，看不到内容（但会看到连接时间与流量大小）');
+    }
   })();
 
   function openBrowser(url) {
@@ -5620,6 +6060,10 @@ export async function startServer(options = {}) {
     if (statsTimer) clearTimeout(statsTimer);
     if (expandTimer) clearTimeout(expandTimer);
     if (securityTimer) { clearTimeout(securityTimer); securityTimer = null; }
+    // 隧道帧泵与 ACME：优雅关闭全部隧道（关闭码 1012 service-restart），停调度器与 HTTP-01 监听
+    try { tunnelHub.stop(); } catch { /* noop */ }
+    try { acmeManager.stopScheduler(); } catch { /* noop */ }
+    try { stopAcmeHttpListener(); } catch { /* noop */ }
     await dhtStop();
     try { flushStats(true); } catch { /* noop */ }
     try { saveCreds(); } catch { /* noop */ }

@@ -59,6 +59,9 @@ WArmy A ── register / heartbeat / poll ──► FWArmy ◄── relay (que
 - **Fair use:** per-credential rate limits and request/byte quotas by minute, day, month, and year.
 - **Built-in shared credentials:** public credentials are included for out-of-the-box connectivity. They can be disabled or deleted; deletion is remembered.
 - **DHT discovery:** peers locate each other without a central directory. DHT never replaces credential or TLS-pin verification.
+- **Web tunnel (opt-in):** relay opaque encrypted frames between a phone browser and a desktop behind NAT, so the desktop needs no public IP and no port forwarding. FWArmy never parses, queues, or persists the frames and holds no keys.
+- **Automatic TLS certificates:** optional ACME mode (Let's Encrypt or Google Trust Services) with HTTP-01 or DNS-01 challenges, automatic renewal, and hot reload. Renewal failure never interrupts the running server.
+- **Inbound reachability probe:** ask a peer on the public internet to actually connect, instead of only testing yourself. Fixes false negatives on routers without NAT hairpinning.
 - **Automatic updates:** check, download, verify, stage, restart, and roll back from the admin page.
 - **Dual-source updates:** GitHub and Gitee are checked in parallel. One working source is enough; two failures show both reasons; the higher valid SemVer wins.
 - **Scheduled restart:** optional interval or exact next-restart time, with health-checked handover and fallback.
@@ -77,6 +80,38 @@ The built-in console supports 27 UI languages and covers:
 - **Export/import:** configuration backup and migration.
 
 ![Port management (English UI)](assets/readme-ports-en.png)
+
+## Web tunnel
+
+The tunnel lets a phone browser reach a desktop application on a machine that has **no public IP and no port forwarding**. It is **disabled by default**.
+
+FWArmy acts as a **frame pump**, not as a reverse proxy:
+
+```
+desktop ──outbound WSS──► FWArmy ◄──WSS── phone browser
+              (FWArmy blindly relays opaque binary frames both ways)
+```
+
+- The desktop dials out and keeps the connection alive, so no inbound port is needed.
+- FWArmy **never parses, decrypts, queues, caches, retransmits, or writes the frames to disk**. If either side disconnects, in-flight frames are dropped. Reliability is the client application's job.
+- Confidentiality is provided by an application-layer Noise handshake **between the phone and the desktop**. FWArmy holds no keys. Tampering is detectable: a modified frame fails AEAD verification and is rejected by the receiver.
+- The phone-side page shell is **not served by FWArmy**. It comes from the client project's own static hosting. A server that also serves the client code could always ship a tampered client, so keeping the two apart is what makes the end-to-end claim real.
+- The desktop public key and one-time pairing code travel in the URL **fragment**, which browsers never send to any server.
+
+**What FWArmy can see:** tunnel ID, connect/disconnect times, per-frame byte lengths, traffic volume and timing, and the browser's source IP.
+**What FWArmy cannot see:** the pairing code, the desktop public key, session keys, or any content.
+
+Tunnels have their own bounded budget — tunnel count, frame size, per-tunnel and instance-wide traffic caps, idle timeout, TTL, and per-IP connection rate limits with failure bans. **These are accounted separately from message relaying, so a saturated tunnel cannot degrade delivery.**
+
+A frame is capped at 256 KiB by default, so the tunnel is not a file-transfer channel. Use the LAN path for large payloads.
+
+### Browsers need a trusted certificate
+
+Native clients can pin a self-signed fingerprint. **Browsers cannot** — a `wss://` connection to an untrusted certificate fails silently with no "proceed anyway" prompt. Running a tunnel therefore requires a certificate the browser trusts, which is what ACME mode provides.
+
+**Important:** switching to ACME changes the certificate fingerprint, and **every renewal changes it again**. Peers that pinned this server's fingerprint will fail after renewal. If you use ACME, configure peers with domain + system CA verification instead of pinning.
+
+If you have no domain, a free dynamic-DNS subdomain (for example DuckDNS) with a DNS-01 challenge is enough: it costs nothing and requires no open port.
 
 ## Update rules
 
@@ -105,6 +140,8 @@ Release assets currently carry SHA-256 checksums from the same release infrastru
 - **Admin isolation:** loopback-only IP, Host, Origin, and Fetch Metadata checks. Do not expose the admin port to the internet.
 - **Secrets at rest:** outbound expand credentials and identity private keys are encrypted with AES-256-GCM under the local secret key.
 - **No message logging:** logs omit bodies, credential plaintext, and query strings; public health and identify output omit local certificate paths.
+- **Tunnel frames stay opaque:** the frame pump neither decrypts nor stores frames, and tunnel budgets are accounted separately from message relaying.
+- **Probe endpoint is not a general scanner:** it contacts one fixed path, requires credentials, requires the caller to state the expected identity public key, connects only to the already-validated resolved IP (no DNS rebinding), refuses loopback/private/link-local/cloud-metadata/CGNAT targets and ports below 1024, and is rate limited with a global concurrency cap. It is still, by nature, a limited open-port oracle — that cannot be designed away, only bounded.
 
 ## Performance and resource bounds
 
@@ -133,6 +170,10 @@ A local 100,000-credential benchmark measured credential pagination at roughly *
 **What happens if one update mirror is down or slow?** The other source is used silently. A source that stalls, stays below 24KB/s after the 20-second check, or exceeds its 120-second budget is abandoned promptly. If both fail, the admin page shows both reasons.
 
 **Will updates delete my configuration?** No. Updates replace program files and approved companion files; the data directory is preserved. In-memory queues are cleared during restart.
+
+**Can the server read what goes through a Web tunnel?** No. Tunnel frames are encrypted end to end between the phone and the desktop; FWArmy relays them blindly and holds no keys. It does see connection times, frame sizes, and traffic volume. The phone-side page shell is deliberately served from the client project's own hosting rather than by FWArmy, so a malicious relay operator cannot substitute a tampered client.
+
+**Why does my phone browser fail to connect while the desktop client works?** Browsers reject an untrusted certificate silently on `wss://` — there is no "proceed anyway" prompt. Native clients can pin a self-signed fingerprint; browsers cannot. Enable ACME mode so the server holds a certificate browsers trust.
 
 **Is this production-ready?** It is designed for self-hosted production use and is continuously tested, but no software is "unhackable." Review the security model, keep the host patched, and do not expose the admin plane.
 
