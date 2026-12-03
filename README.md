@@ -33,8 +33,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.3/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.3/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.4/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.4/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -88,7 +88,7 @@ FWArmy treats update metadata as untrusted input:
 4. If both fail, show `GitHub: <reason>; Gitee: <reason>` and keep the current version.
 5. If both succeed with different versions, keep only the higher SemVer and discard the lower release's notes and assets.
 6. If both advertise the same version with conflicting artifact names, sizes, or hashes, stop and report a source conflict.
-7. Download with a hard byte ceiling, verify size and SHA-256, inspect archive entry types, reject links/devices/path traversal, then stage atomically.
+7. Download with a hard byte ceiling, verify size and SHA-256, inspect archive entry types, reject links/devices/path traversal, then stage atomically. Each source gets one bounded attempt: 15s to connect, 12s without progress, a 20s low-throughput check (24KB/s), and a 120s total budget. A stalled or slow GitHub source therefore falls back to the same-version Gitee artifact in seconds instead of blocking for 30 minutes.
 8. Restart only after queue drain; health-check product, version, and data-directory identity. Roll back the binary and approved companion files if the new process is unhealthy.
 
 Release assets currently carry SHA-256 checksums from the same release infrastructure. **Independent manifest signing is not implemented yet**; dual-source agreement reduces single-source risk but is not a substitute for a signing key held outside the release infrastructure.
@@ -114,8 +114,11 @@ FWArmy is a single event-driven process designed to stay responsive under large 
 - Incremental global counters, queue counts, and queue-byte accounting.
 - Cached credential ordering; pagination no longer re-sorts the full credential set on every request.
 - Coalesced DHT publishes per target, preventing registration bursts from creating overlapping RPC storms.
+- DHT bootstrap skips the node's own address/port and probes up to four anchors in parallel, avoiding NAT-hairpin stalls.
+- Local DHT service/locator records have a 30-minute TTL plus LRU key/byte caps; offline locator bookkeeping is pruned.
+- Admin statistics cache only the expensive credential page; totals, queues, security, and update status stay live, with a bounded page cache.
 - Exact 60-second DHT per-source windows with a global source-table cap.
-- Bounded queues, logs, request bodies, connections, and update downloads.
+- Bounded queues, logs, request bodies, connections, and update downloads; log rotation closes and reopens the active stream.
 
 A local 100,000-credential benchmark measured credential pagination at roughly **5 ms median / 6 ms p95**, admin statistics at **17 ms median / 40 ms p95**, and event-loop latency at **16.2 ms p95**. A five-minute soak increased RSS by about **37 MiB**. These are local synthetic measurements, not a guarantee for every network or hardware profile.
 
@@ -127,7 +130,7 @@ A local 100,000-credential benchmark measured credential pagination at roughly *
 
 **What happens if the recipient is offline?** The sender receives an honest offline/refused result after bounded forwarding attempts. Nothing is silently queued on disk.
 
-**What happens if one update mirror is down?** The other source is used silently. If both are down, the admin page shows both reasons.
+**What happens if one update mirror is down or slow?** The other source is used silently. A source that stalls, stays below 24KB/s after the 20-second check, or exceeds its 120-second budget is abandoned promptly. If both fail, the admin page shows both reasons.
 
 **Will updates delete my configuration?** No. Updates replace program files and approved companion files; the data directory is preserved. In-memory queues are cleared during restart.
 

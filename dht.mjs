@@ -17,6 +17,7 @@
 import dgram from 'node:dgram';
 import net from 'node:net';
 import dns from 'node:dns';
+import os from 'node:os';
 import crypto from 'node:crypto';
 
 export const DHT_PROTOCOL = 'warmy-dht/1';
@@ -43,6 +44,10 @@ export const DHT_IP_RATE_MAX = 20_000;
 export const MAX_STORE_KEYS = 512;
 export const MAX_STORE_BYTES = 4 * 1024 * 1024;
 export const MAX_SEQ_SEEN = 50_000;
+/** 本机定位/服务记录也必须有界：TTL 30 分钟 + LRU 条数/字节上限，防止唯一 DID 长期累积。 */
+export const MAX_LOCAL_STORE_KEYS = 50_000;
+export const MAX_LOCAL_STORE_BYTES = 64 * 1024 * 1024;
+export const DHT_GC_INTERVAL_MS = 5 * 60_000;
 
 /* ────────────────────────────── 编解码 ────────────────────────────── */
 
@@ -356,11 +361,18 @@ export class DhtJieDian {
     this.bound = { host: opts.host ?? '::', port: 0 };
     this.store = new Map();        // keyHex → env
     this.storeBytes = 0;
+    this.localKeys = new Set();    // 本机签名记录的 keyHex（插入顺序 = LRU 顺序）
+    this.localStoreBytes = 0;
+    this.maxLocalStoreKeys = opts.maxLocalStoreKeys ?? MAX_LOCAL_STORE_KEYS;
+    this.maxLocalStoreBytes = opts.maxLocalStoreBytes ?? MAX_LOCAL_STORE_BYTES;
+    this.gcTimer = null;
     this.seqSeen = new Map();      // keyHex → 已见最大 seq
     this.seqLocal = new Map();     // keyHex → 本地发布 seq
     this.pending = new Map();      // rid → {resolve,reject,timer,replyType,target}
     this.watchers = new Map();     // keyHex → [cb]（'*' = 全部）
     this.ipRecent = new Map();     // 来源 IP → 时间窗口计数（入站限速，防反射放大）
+    this.selfIps = null;
+    this.selfIpsAt = 0;
     this.stats = { rpcSent: 0, rpcRecv: 0, rpcFailed: 0, rpcTimeout: 0, nodesLearned: 0, storesAccepted: 0, storesRejected: 0, recordsStored: 0, dgramDropped: 0, dgramRateLimited: 0 };
   }
 
@@ -412,6 +424,9 @@ export class DhtJieDian {
         boundOk = true;
         const a = sock.address();
         this.bound = { host, port: a.port };
+        if (this.gcTimer) clearInterval(this.gcTimer);
+        this.gcTimer = setInterval(() => this.gc(), DHT_GC_INTERVAL_MS);
+        this.gcTimer.unref();
         resolve(this.address);
       });
     });
@@ -419,8 +434,25 @@ export class DhtJieDian {
 
   /** 归一化 IPv4-mapped 地址（::ffff:1.2.3.4 → 1.2.3.4），用于显示与比较 */
   normHost(h) { return String(h).startsWith('::ffff:') ? String(h).slice(7) : String(h); }
-  /**
-   * 统一发包。Windows 上 udp6 socket 向 IPv4 字面量地址 send 会 EINVAL，
+  selfHostSet() {
+    const now = this.now();
+    if (!this.selfIps || now - this.selfIpsAt > 60_000) {
+      const set = new Set();
+      for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) {
+        if (a && a.address) set.add(this.normHost(a.address));
+      }
+      set.add(this.normHost(this.selfHost()));
+      set.add(this.normHost(this.bound.host));
+      this.selfIps = set;
+      this.selfIpsAt = now;
+    }
+    return this.selfIps;
+  }
+  isSelfAddr(host, port) {
+    return Number(port) === Number(this.bound.port) && this.selfHostSet().has(this.normHost(host));
+  }
+
+  /** 统一发包。Windows 上 udp6 socket 向 IPv4 字面量地址 send 会 EINVAL，
    * 必须映射为 IPv4-mapped（::ffff:x.x.x.x）；纯 IPv6 与 mapped 地址原样发送。
    */
   sendTo(host, port, payload) {
@@ -431,6 +463,7 @@ export class DhtJieDian {
 
   stop() {
     return new Promise((resolve) => {
+      if (this.gcTimer) { clearInterval(this.gcTimer); this.gcTimer = null; }
       for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error('node stopped')); }
       this.pending.clear();
       if (!this.socket) return resolve();
@@ -440,16 +473,26 @@ export class DhtJieDian {
     });
   }
 
-  /** 引导：PING + FIND_NODE(self) 播种路由表；每个种子独立成败。 */
+  /** 引导：PING + FIND_NODE(self) 播种路由表；过滤指向本机的锚点，最多 4 个并行，避免 NAT 回环逐个超时。 */
   async yindao(seeds) {
-    let ok = 0, failed = 0;
+    const usable = [];
     for (const seed of seeds) {
-      try {
-        await this.ping(seed);
-        await this.findNode(seed, this.id);
-        ok += 1;
-      } catch { failed += 1; }
+      const hosts = await resolveHosts(seed.host).catch(() => []);
+      if (hosts.length && hosts.every((h) => this.isSelfAddr(h, seed.port))) continue;
+      usable.push(seed);
     }
+    let ok = 0, failed = 0, index = 0;
+    const worker = async () => {
+      while (index < usable.length) {
+        const seed = usable[index++];
+        try {
+          await this.ping(seed);
+          await this.findNode(seed, this.id);
+          ok += 1;
+        } catch { failed += 1; }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, usable.length) }, worker));
     return { ok, failed };
   }
 
@@ -476,9 +519,10 @@ export class DhtJieDian {
   async call(addr, xiaoXi, replyType, timeoutMs = this.rpcTimeoutMs) {
     if (!this.socket) return Promise.reject(new Error('DhtNode 未启动'));
     const hosts = await resolveHosts(addr.host);
-    if (!hosts.length) return Promise.reject(new Error(`RPC ${replyType} 无法解析 ${addr.host}`));
+    const candidates = hosts.filter((h) => !this.isSelfAddr(h, addr.port));
+    if (!candidates.length) return Promise.reject(new Error('self-address'));
     let lastErr = null;
-    for (const host of hosts) {
+    for (const host of candidates) {
       try {
         return await this.callOnce(host, addr, xiaoXi, replyType, timeoutMs);
       } catch (e) {
@@ -715,6 +759,37 @@ export class DhtJieDian {
     }
   }
 
+  recordBytes(env) { return Buffer.byteLength(JSON.stringify(env), 'utf8'); }
+  removeRecord(keyHex) {
+    const env = this.store.get(keyHex);
+    if (!env) return false;
+    const bytes = this.recordBytes(env);
+    this.store.delete(keyHex);
+    this.storeBytes = Math.max(0, this.storeBytes - bytes);
+    if (this.localKeys.delete(keyHex)) this.localStoreBytes = Math.max(0, this.localStoreBytes - bytes);
+    this.seqLocal.delete(keyHex);
+    return true;
+  }
+  /** TTL 清理 + 本机记录 LRU/字节上限 + seqLocal 上限；网络侧仍受 MAX_STORE_KEYS/BYTES 独立约束。 */
+  gc() {
+    const now = this.now();
+    for (const [key, env] of [...this.store]) {
+      if (now - env.t > DEFAULT_RECORD_TTL_MS) this.removeRecord(key);
+    }
+    while (this.localKeys.size > this.maxLocalStoreKeys || this.localStoreBytes > this.maxLocalStoreBytes) {
+      const oldest = this.localKeys.values().next().value;
+      if (oldest === undefined) break;
+      this.removeRecord(oldest);
+    }
+    if (this.seqLocal.size > MAX_SEQ_SEEN) {
+      for (const key of this.seqLocal.keys()) {
+        if (this.store.has(key)) continue;
+        this.seqLocal.delete(key);
+        if (this.seqLocal.size <= MAX_SEQ_SEEN) break;
+      }
+    }
+  }
+
   /** 接受一条记录（来自网络或本机）：防回滚，然后回调订阅者 */
   acceptRecord(env, from) {
     const seen = this.seqSeen.get(env.k) ?? 0;
@@ -722,24 +797,45 @@ export class DhtJieDian {
       this.stats.storesRejected += 1;
       return { accepted: false, reason: `stale-seq（${env.s} <= ${seen}）` };
     }
-    // 容量边界：网络侧存储上限（防恶意 store 填满内存）；本机自发布（from=null）豁免。
-    const isLocal = from === null;
-    const isNew = !this.store.has(env.k);
-    if (isNew && !isLocal) {
-      if (this.store.size >= MAX_STORE_KEYS) {
+    const prev = this.store.get(env.k);
+    const wasLocal = this.localKeys.has(env.k);
+    const isLocal = from === null || env.sg === this.opts.zhiWen;
+    const bytes = this.recordBytes(env);
+    const prevBytes = prev ? this.recordBytes(prev) : 0;
+    if (isLocal) {
+      if (bytes > this.maxLocalStoreBytes) {
         this.stats.storesRejected += 1;
-        return { accepted: false, reason: 'store-full' };
+        return { accepted: false, reason: 'local-store-bytes-exceeded' };
       }
-      const bytes = Buffer.byteLength(JSON.stringify(env), 'utf8');
-      if (this.storeBytes + bytes > MAX_STORE_BYTES) {
+    } else {
+      const networkKeys = this.store.size - this.localKeys.size - (wasLocal ? 1 : 0);
+      const networkBytes = this.storeBytes - this.localStoreBytes - (wasLocal ? prevBytes : 0) + bytes;
+      if (networkKeys >= MAX_STORE_KEYS || networkBytes > MAX_STORE_BYTES) {
         this.stats.storesRejected += 1;
-        return { accepted: false, reason: 'store-bytes-exceeded' };
+        return { accepted: false, reason: networkKeys >= MAX_STORE_KEYS ? 'store-full' : 'store-bytes-exceeded' };
       }
-      this.storeBytes += bytes;
+    }
+    if (prev) {
+      this.storeBytes = Math.max(0, this.storeBytes - prevBytes);
+      if (wasLocal) this.localStoreBytes = Math.max(0, this.localStoreBytes - prevBytes);
     }
     this.store.set(env.k, env);
+    this.storeBytes += bytes;
+    if (isLocal) { this.localKeys.delete(env.k); this.localKeys.add(env.k); this.localStoreBytes += bytes; }
+    else this.localKeys.delete(env.k);
     this.learnSeen(env.k, env.s);
     if (env.s > (this.seqLocal.get(env.k) ?? 0)) this.seqLocal.set(env.k, env.s);
+    if (isLocal) {
+      while (this.localKeys.size > this.maxLocalStoreKeys || this.localStoreBytes > this.maxLocalStoreBytes) {
+        const oldest = this.localKeys.values().next().value;
+        if (oldest === undefined) break;
+        this.removeRecord(oldest);
+      }
+    }
+    if (!this.store.has(env.k)) {
+      this.stats.storesRejected += 1;
+      return { accepted: false, reason: 'local-store-budget' };
+    }
     this.stats.storesAccepted += 1;
     this.stats.recordsStored += 1;
     this.notifyWatchers(env, from);

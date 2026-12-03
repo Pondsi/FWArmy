@@ -84,7 +84,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.3';
+export const VERSION = '0.8.4';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -1102,18 +1102,27 @@ export async function startServer(options = {}) {
   }
 
   // ── 日志（写文件 + 终端；绝不写消息明文/凭据明文）──
+  function openLogStream() {
+    try {
+      const s = fs.createWriteStream(LOG, { flags: 'a', mode: 0o600 });
+      logStream = s;
+      s.on('error', () => { if (logStream === s) logStream = null; try { s.end(); } catch { /* noop */ } });
+    } catch { logStream = null; }
+  }
   function rotateLog() {
     try {
       if (!fs.existsSync(LOG)) return;
       if (fs.statSync(LOG).size < 5 * 1024 * 1024) return;
+      if (logStream) { try { logStream.end(); } catch { /* noop */ } logStream = null; }
       const old = LOG + '.1';
       try { fs.rmSync(old, { force: true }); } catch { /* noop */ }
       fs.renameSync(LOG, old);
+      logLines = 0;
+      openLogStream();
     } catch { /* 日志问题不挡启动 */ }
   }
   rotateLog();
-  try { logStream = fs.createWriteStream(LOG, { flags: 'a', mode: 0o600 }); } catch { logStream = null; }
-  if (logStream) logStream.on('error', () => { try { logStream && logStream.end(); } catch { /* noop */ } logStream = null; });
+  openLogStream();
   let logDropped = 0;
   function log(level, msg) {
     const line = `${new Date().toISOString()} ${String(level).padEnd(5)} ${msg}\n`;
@@ -1172,7 +1181,7 @@ export async function startServer(options = {}) {
   }
   /** 返回是否落盘成功；失败只记日志、不抛出（后台调用点安全），管理接口必须检查返回值。 */
   /** R161：聚合缓存（buildStats 用；结构性变更 saveCreds/saveCfg 时失效——声明在二者之前避免 TDZ）。 */
-  let statsAggCache = new Map(); // "offset:limit" → { at, out }
+  let statsAggCache = new Map(); // "offset:limit" → { at, page }（只缓存凭据分页，摘要实时）
   let credsOrderCache = null; // 创建时间倒序；仅结构变更时重排（100k 表避免每次分页全排序）
   function saveCreds() {
     statsAggCache.clear();
@@ -2232,6 +2241,7 @@ export async function startServer(options = {}) {
   let dhtRetryDelayMs = cfg.dht.retryBaseMs;
   let dhtState = { lastPublishAt: 0, lastPublishSeq: 0, lastStoredOn: [], lastError: '', lastYindao: null, selfPublishes: 0 };
   const didLastPub = new Map(); // did → 上次代发布定位记录的时间
+  const MAX_DHT_LOCATORS = 50_000;
   /** 自动推断 IP：探测到的公网 IP（ipify）优先（R155：IPv4 优先，无 IPv4 才用 IPv6——用户拍板覆盖 R135 的 IPv6 优先），其次本机非回环 IPv4 > IPv6 > 回环（R139：移除 STUN/NAT-PMP 优先级）。 */
   function autoAdvIp() {
     if (lastPub && (lastPub.ipv4 || lastPub.ipv6)) return lastPub.ipv4 || lastPub.ipv6;
@@ -2569,7 +2579,11 @@ export async function startServer(options = {}) {
     const loc = dhtLocatorRecord(did);
     if (!loc) return { ok: false, error: 'bad-did' };
     const r = await dhtPublishRecord({ zhiWen: loc.zhiWen, record: loc.record });
-    if (r.ok) didLastPub.set(String(did), Date.now());
+    if (r.ok) {
+      didLastPub.delete(String(did));
+      didLastPub.set(String(did), Date.now());
+      while (didLastPub.size > MAX_DHT_LOCATORS) didLastPub.delete(didLastPub.keys().next().value);
+    }
     return r;
   }
   /** 10 分钟保鲜：重发本站记录与「接近过期」的在线客户端定位记录（每轮最多 200 个，最旧优先）。 */
@@ -2578,6 +2592,10 @@ export async function startServer(options = {}) {
     if (!cfg.dht.enabled || !node || !node.listening) return;
     await dhtPublishSelf();
     const nowMs = Date.now();
+    for (const [did, at] of didLastPub) {
+      if (!ren.has(did) || nowMs - at > 24 * 60 * 60_000) didLastPub.delete(did);
+    }
+    while (didLastPub.size > MAX_DHT_LOCATORS) didLastPub.delete(didLastPub.keys().next().value);
     const online = [];
     for (const [did, v] of ren) {
       if (nowMs - v.lastSeen < zaiXianTtl()) online.push(did);
@@ -2592,12 +2610,15 @@ export async function startServer(options = {}) {
   const dhtRefreshTimer = setInterval(() => { void dhtRefreshLoop(); }, DHT_REFRESH_MS);
   dhtRefreshTimer.unref();
   /** 投递失败时定位目标：查 DHT 得到目标所在中继站的地址/身份；查不到返回 null，不阻塞原转发路径。 */
-  async function dhtRouteTarget(to) {
+  async function dhtRouteTarget(to, timeoutMs = 1000) {
     const node = dhtNodes[0];
     if (!node || !node.listening || !cfg.dht.routeByDht) return null;
     const loc = dhtLocatorRecord(to);
     if (!loc) return null;
-    const r = await node.query(loc.zhiWen, { requireDecrypt: true, seeds: yindaoSeeds() }).catch(() => null);
+    const r = await Promise.race([
+      node.query(loc.zhiWen, { requireDecrypt: true, seeds: yindaoSeeds() }).catch(() => null),
+      sleep(Math.max(1, timeoutMs)).then(() => null),
+    ]);
     if (!r || !r.ok || !r.record) return null;
     const rec = r.record;
     return {
@@ -3026,10 +3047,9 @@ export async function startServer(options = {}) {
    * prefer（DHT 定位到的目标所在中继站）：匹配的 peer 排最前优先尝试；
    * 转发仍只走已配置互信（凭据 + TLS 指纹固定）的 peer，DHT 不做无凭据投递。
    */
-  async function forwardToPeers(to, env, msgId, meta, route, prefer = null, addition = null) {
+  async function forwardToPeers(to, env, msgId, meta, route, prefer = null, addition = null, deadline = Date.now() + UPSTREAM_TIMEOUT_MS) {
     const attempts = [];
     const bytes = Buffer.byteLength(env, 'utf8');
-    const deadline = Date.now() + UPSTREAM_TIMEOUT_MS;
     // R167：用户自定义对端优先，内置公用对端排最后（公用基础设施不抢用户私有转发的尝试机会/预算）
     let list = [
       ...expand.outbound.filter((x) => x.enabled && !x.builtin),
@@ -3167,9 +3187,11 @@ export async function startServer(options = {}) {
       return send(res, 200, { ok: true, queued: true, msgId, instanceId: expand.instanceId });
     }
     // 本机确实送不到：带着原来源签名继续转发（中间跳不能改任何签名覆盖字段）。
+    const deadline = Date.now() + UPSTREAM_TIMEOUT_MS;
+    const prefer = cfg.dht.routeByDht ? await dhtRouteTarget(to, Math.max(50, deadline - Date.now() - 500)) : null;
     const fwd = await forwardToPeers(to, env, msgId, {
       origin: String(j.origin), originPub: String(j.originPub), originSig: String(j.originSig), createdAt,
-    }, routeJ.route, cfg.dht.routeByDht ? (await dhtRouteTarget(to)) : null, jAddition);
+    }, routeJ.route, prefer, jAddition, deadline);
     const ok = fwd.ok;
     recordExpand('inbound', source, {
       requests: 1, bytesIn: bytes, relayed: 1,
@@ -3380,23 +3402,33 @@ export async function startServer(options = {}) {
     // ensureBuiltinCredentials 幂等（已存在跳过；R167b 用户删除标记仍阻止补回）。
     ensureBuiltinCredentials(cfg.lang || 'zh-CN');
     const page = adminPage(u);
-    // R161：聚合缓存——record() 使全部失效；同分页 15s 窗口内重复查询直接返回（100k 表从 ~170ms → ~0ms）。
     const nowMs = Date.now();
     const ck = page.offset + ':' + page.limit;
-    const hit = statsAggCache.get(ck);
-    if (hit && nowMs - hit.at < 15_000) return hit.out;
+    let hit = statsAggCache.get(ck);
+    // 只缓存昂贵的凭据分页；总数/队列/安全/更新等摘要每次实时读取，避免 15s 旧快照。
+    if (!hit || nowMs - hit.at >= 15_000) {
+      const all = Object.values(creds);
+      hit = {
+        at: nowMs,
+        page: {
+          perCredential: credsNewestFirst().slice(page.offset, page.offset + page.limit).map(viewCred),
+          credTotal: all.length,
+          credEnabled: all.reduce((n, c) => n + (c.disabled ? 0 : 1), 0),
+          credOffset: page.offset,
+          credLimit: page.limit,
+        },
+      };
+      statsAggCache.set(ck, hit);
+      if (statsAggCache.size > 128) statsAggCache.delete(statsAggCache.keys().next().value);
+    }
     const now = Date.now();
-    const all = Object.values(creds);
-    const list = credsNewestFirst().slice(page.offset, page.offset + page.limit).map(viewCred);
-    // R162：totals 直接读增量聚合（O(1)），不再遍历 100k 凭据
     const total = aggTotals.total;
     const today = aggTotals.days[dayKey()] || emptyAgg();
     const month = aggTotals.months[monthKey()] || emptyAgg();
     const year = aggTotals.years[yearKey()] || emptyAgg();
     const withBytes = (b) => ({ ...b, bytes: (b.bytesIn || 0) + (b.bytesOut || 0) });
-    // 全局峰值 = 所有凭据计数之和的峰值，恒 ≥ 任何单凭据峰值 → 直接读 stats.peakPerMin（O(1)）
     const peak = stats.peakPerMin;
-    const out = {
+    return {
       ok: true,
       server: 'fwarmy-relay',
       product: PRODUCT,
@@ -3407,11 +3439,7 @@ export async function startServer(options = {}) {
       queued: queuedCount,
       config: cfg,
       totals: { ...withBytes(total), today: withBytes(today), month: withBytes(month), year: withBytes(year), speed: totalSpeed(), peakPerMin: peak, peakAt: stats.peakAt },
-      perCredential: list,
-      credTotal: all.length,
-      credEnabled: all.reduce((n, c) => n + (c.disabled ? 0 : 1), 0),
-      credOffset: page.offset,
-      credLimit: page.limit,
+      ...hit.page,
       unauthorized: stats.unauthorized,
       firstRunPending: firstRunPending(),
       dataDir: DATA,
@@ -3427,8 +3455,6 @@ export async function startServer(options = {}) {
       entryPort: cfg.ports[0],
       update: updateSummary(),
     };
-    statsAggCache.set(ck, { at: nowMs, out });
-    return out;
   }
 
   // ── 自动更新（只在单文件运行时可执行替换；源码运行只允许检查）──
@@ -3560,15 +3586,32 @@ export async function startServer(options = {}) {
     } catch { return false; }
   }
   /** 手动跟随有限跳重定向：逐跳校验协议/主机，拒绝循环与 https→http 降级。 */
-  async function fetchWithHops(url, { headers = {}, timeoutMs = 15_000, maxHops = 5 } = {}) {
+  async function fetchWithHops(url, { headers = {}, timeoutMs = 15_000, maxHops = 5, signal } = {}) {
     let cur = String(url);
     const seen = new Set();
     for (let hop = 0; hop <= maxHops; hop++) {
       if (!allowedUpdateUrl(cur)) throw new Error('update-url-not-allowed');
       if (seen.has(cur)) throw new Error('update-redirect-loop');
       seen.add(cur);
-      const r = await fetch(cur, { headers, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+      // timeoutMs 只约束「连接/响应头」；响应体由调用方的 signal 控制停滞/总预算，避免健康下载被 15s 误杀。
+      const hopCtl = new AbortController();
+      const forwardAbort = () => hopCtl.abort(signal.reason || new Error('aborted'));
+      if (signal) {
+        if (signal.aborted) forwardAbort();
+        else signal.addEventListener('abort', forwardAbort, { once: true });
+      }
+      const connectTimer = setTimeout(() => hopCtl.abort(new Error('connect-timeout')), timeoutMs);
+      let r;
+      try {
+        r = await fetch(cur, { headers, redirect: 'manual', signal: hopCtl.signal });
+      } catch (e) {
+        if (signal) signal.removeEventListener('abort', forwardAbort);
+        throw e;
+      } finally {
+        clearTimeout(connectTimer);
+      }
       if ([301, 302, 303, 307, 308].includes(r.status)) {
+        if (signal) signal.removeEventListener('abort', forwardAbort);
         const loc = r.headers.get('location') || '';
         if (!loc) throw new Error('update-redirect-no-location');
         const next = new URL(loc, cur).toString();
@@ -3578,6 +3621,7 @@ export async function startServer(options = {}) {
         cur = next;
         continue;
       }
+      // 最终响应保留外部 signal 监听：调用方可中止正在读取的响应体。
       return r;
     }
     throw new Error('update-redirect-too-many');
@@ -3586,59 +3630,73 @@ export async function startServer(options = {}) {
     const r = await fetchWithHops(url, {
       headers: { 'user-agent': `FWArmy/${VERSION}`, accept },
       timeoutMs: timeout,
+      signal: AbortSignal.timeout(timeout),
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return await r.text();
   }
   const UPDATE_ASSET_MAX_BYTES = 512 * 1024 * 1024;
+  const UPDATE_CONNECT_TIMEOUT_MS = 15_000;
+  const UPDATE_STALL_TIMEOUT_MS = 12_000;
+  const UPDATE_SOURCE_BUDGET_MS = 120_000;
+  const UPDATE_SLOW_AFTER_MS = 20_000;
+  const UPDATE_MIN_BYTES_PER_SEC = 24 * 1024;
   async function fetchToFile(url, dest) {
-    // R152：下载失败自动重试 3 次（网络瞬断/GitHub CDN 抖动常见；指数退避 2s/4s）
-    // R158：流式下载并更新 upd.progress（前端进度条轮询展示）
-    let lastErr = null;
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        const r = await fetchWithHops(url, {
-          headers: { 'user-agent': `FWArmy/${VERSION}` },
-          timeoutMs: 10 * 60_000,
-        });
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        const total = Number(r.headers.get('content-length')) || 0;
-        if (total > UPDATE_ASSET_MAX_BYTES) throw new Error('update-asset-too-large');
-        upd.progress = { phase: 'download', pct: 5, got: 0, total, detail: '下载中…' };
-        if (!r.body) {
-          const all = Buffer.from(await r.arrayBuffer());
-          if (all.length > UPDATE_ASSET_MAX_BYTES) throw new Error('update-asset-too-large');
-          fs.writeFileSync(dest, all);
-          upd.progress = null;
-          return;
-        }
-        // R158：进度统计用 Transform 中间件（pipeline 单消费者，避免 on('data') 双消费竞争导致写入不完整）
-        const ws = fs.createWriteStream(dest);
-        const fmtB = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.round(n / 1024) + 'KB');
-        let got = 0;
-        const counter = new Transform({
-          transform(chunk, _enc, cb) {
-            got += chunk.length;
-            if (got > UPDATE_ASSET_MAX_BYTES) { cb(new Error('update-asset-too-large')); return; }
-            if (total > 0 && got % (1 << 20) < 65536) {
-              upd.progress = { phase: 'download', pct: Math.min(80, 5 + Math.round((got / total) * 75)), got, total, detail: `下载中… ${fmtB(got)} / ${fmtB(total)}` };
-            }
-            cb(null, chunk);
-          },
-        });
-        await pipeline(Readable.fromWeb(r.body), counter, ws);
+    // 每个来源只给一次有界尝试：连接 15s、停滞 12s、慢速阈值 20s 后低于 24KB/s、总预算 120s。
+    // 失败由 installUpdate 的候选循环立刻切换同版备用源，不再在同一慢源上 10min×3 重试。
+    const ctl = new AbortController();
+    let stallTimer = null;
+    const armStall = () => {
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => ctl.abort(new Error('download-stall')), UPDATE_STALL_TIMEOUT_MS);
+    };
+    const budgetTimer = setTimeout(() => ctl.abort(new Error('download-timeout')), UPDATE_SOURCE_BUDGET_MS);
+    try {
+      const r = await fetchWithHops(url, {
+        headers: { 'user-agent': `FWArmy/${VERSION}` },
+        timeoutMs: UPDATE_CONNECT_TIMEOUT_MS,
+        signal: ctl.signal,
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const total = Number(r.headers.get('content-length')) || 0;
+      if (total > UPDATE_ASSET_MAX_BYTES) throw new Error('update-asset-too-large');
+      upd.progress = { phase: 'download', pct: 5, got: 0, total, detail: '下载中…' };
+      if (!r.body) {
+        const all = Buffer.from(await r.arrayBuffer());
+        if (all.length > UPDATE_ASSET_MAX_BYTES) throw new Error('update-asset-too-large');
+        fs.writeFileSync(dest, all);
         upd.progress = null;
         return;
-      } catch (e) {
-        lastErr = e;
-        upd.progress = null;
-        if (attempt < 3) {
-          log('WARN', `更新：下载第 ${attempt} 次失败（${String(e && e.message || e).slice(0, 120)}），${attempt * 2}s 后重试`);
-          await sleep(attempt * 2000);
-        }
       }
+      const ws = fs.createWriteStream(dest);
+      const fmtB = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.round(n / 1024) + 'KB');
+      let got = 0;
+      const started = Date.now();
+      armStall();
+      const counter = new Transform({
+        transform(chunk, _enc, cb) {
+          got += chunk.length;
+          if (got > UPDATE_ASSET_MAX_BYTES) { cb(new Error('update-asset-too-large')); return; }
+          armStall();
+          const elapsed = Date.now() - started;
+          if (elapsed >= UPDATE_SLOW_AFTER_MS && (got * 1000 / elapsed) < UPDATE_MIN_BYTES_PER_SEC) {
+            cb(new Error('download-too-slow')); return;
+          }
+          if (total > 0 && got % (1 << 20) < 65536) {
+            upd.progress = { phase: 'download', pct: Math.min(80, 5 + Math.round((got / total) * 75)), got, total, detail: `下载中… ${fmtB(got)} / ${fmtB(total)}` };
+          }
+          cb(null, chunk);
+        },
+      });
+      await pipeline(Readable.fromWeb(r.body), counter, ws);
+      upd.progress = null;
+    } catch (e) {
+      upd.progress = null;
+      throw e;
+    } finally {
+      if (stallTimer) clearTimeout(stallTimer);
+      clearTimeout(budgetTimer);
     }
-    throw lastErr || new Error('download-failed');
   }
   function hashFile(file) {
     return new Promise((resolve, reject) => {
@@ -5211,7 +5269,9 @@ export async function startServer(options = {}) {
         if (!meta.originSig) {
           return reply(200, { ...local.body, forwarded: false, error: 'signing-unavailable' }, local.offline ? { offline: 1 } : { rejected: 1 });
         }
-        const fwd = await forwardToPeers(to, env, msgId, meta, [], cfg.dht.routeByDht ? (await dhtRouteTarget(to)) : null, addition);
+        const deadline = Date.now() + UPSTREAM_TIMEOUT_MS;
+        const prefer = cfg.dht.routeByDht ? await dhtRouteTarget(to, Math.max(50, deadline - Date.now() - 500)) : null;
+        const fwd = await forwardToPeers(to, env, msgId, meta, [], prefer, addition, deadline);
         if (fwd.ok) {
           return reply(200, { ok: true, queued: true, forwarded: true, via: fwd.via.name, msgId },
             { bytesIn: bytes, relayed: 1 });
