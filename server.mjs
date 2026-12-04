@@ -66,7 +66,7 @@ import {
   jiLuJian,
   warmyZhiWen,
 } from './dht.mjs';
-import { WsConn, isWsUpgrade, wsExtensionsAcceptable, writeHandshake, WS_CLOSE } from './ws.mjs';
+import { WsConn, isWsUpgrade, writeHandshake, WS_CLOSE } from './ws.mjs';
 import { TunnelHub, normTunnelCfg, makeTunnelId, TUNNEL_CLOSE_REASONS } from './tunnel.mjs';
 import { createProbeService, normProbeCfg, probeIdentify, PROBE_PATH } from './probe.mjs';
 import { AcmeManager, createHttpChallengeStore, ACME_LETSENCRYPT_PROD, ACME_LETSENCRYPT_STAGING, ACME_GOOGLE_PROD, DNS_PROVIDERS } from './acme.mjs';
@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.6';
+export const VERSION = '0.8.7';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -5784,7 +5784,10 @@ export async function startServer(options = {}) {
     const deny = () => { try { socket.destroy(); } catch { /* noop */ } };
     try {
       if (!cfg.tunnel.enabled || !cfg.accepting || updateFreeze) return deny();
-      if (!isWsUpgrade(req) || !wsExtensionsAcceptable(req)) return deny();
+      // 扩展 offer 一律**忽略**而非拒握手：浏览器与 undici 默认 offer permessage-deflate
+      // 且无法关闭，拒 offer 会让手机永远连不上。不协商的保证由 writeHandshake 永不回
+      // Sec-WebSocket-Extensions 成立（RFC 6455 §9.1），因此不会启用压缩、盲转发语义不变。
+      if (!isWsUpgrade(req)) return deny();
       // 明文防线与 HTTP 一致：非回环的明文升级一律拒绝
       const loop = String(socket.remoteAddress || '').startsWith('127.') || socket.remoteAddress === '::1' || socket.remoteAddress === '::ffff:127.0.0.1';
       if (!socket.encrypted && !loop && !cfg.tls.allowPlaintext) return deny();

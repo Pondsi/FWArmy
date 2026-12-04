@@ -50,12 +50,18 @@ export function isWsUpgrade(req) {
 }
 
 /** 只接受不带扩展的握手：客户端若要求 permessage-deflate 则拒绝（压缩会破坏"盲转发不透明帧"的字节语义）。 */
-export function wsExtensionsAcceptable(req) {
-  const ext = String((req.headers || {})['sec-websocket-extensions'] || '');
-  if (!ext.trim()) return true;
-  return ext.split(',').every((x) => x.trim().toLowerCase() === 'x-webkit-deflate-frame');
-}
-
+/**
+ * 握手响应。**刻意永不回 `Sec-WebSocket-Extensions`**。
+ *
+ * RFC 6455 §9.1：服务端可以忽略客户端 offer 的扩展；只要响应里不含该扩展，
+ * 双方就不得启用它。所以"不协商任何扩展"这个保证是由**响应**成立的，
+ * 而不是靠拒绝客户端的 offer。
+ *
+ * 这一点是硬约束：浏览器（Chrome/Firefox/Safari）与 Node undici 的 WebSocket
+ * 客户端**默认主动 offer `permessage-deflate`，且 API 无法关闭**。若因 offer 就
+ * 拒握手，手机浏览器永远连不上 peer 路径，整个隧道对浏览器不可用。
+ * 忽略 offer 即可：不启用压缩 → 帧仍是原样字节 → 盲转发语义不变。
+ */
 export function writeHandshake(socket, req) {
   const key = String(req.headers['sec-websocket-key']);
   const head = [
