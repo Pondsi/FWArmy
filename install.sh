@@ -1,7 +1,7 @@
 #!/bin/sh
 # FWArmy 无证书安装器（macOS / Linux）
 #
-#   curl -fsSL https://github.com/Pondsi/FWArmy/releases/download/v0.8.4/install.sh | sh
+#   curl -fsSL https://github.com/Pondsi/FWArmy/releases/download/v0.8.5/install.sh | sh
 #
 # 做四件事：下载本平台单文件、校验 SHA256、装到用户目录、生成可双击入口。
 # 不请求管理员权限，不启动服务，不覆盖已有的 data/（凭据/统计/日志）。

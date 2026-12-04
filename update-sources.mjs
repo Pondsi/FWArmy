@@ -33,7 +33,7 @@ export function compareVersion(a, b) {
   return 0;
 }
 
-function assetSuffix(platform) {
+export function assetSuffix(platform) {
   if (platform === 'win-x64') return '-win-x64.zip';
   if (platform === 'macos-x64') return '-macos-x64.tar.gz';
   if (platform === 'macos-arm64') return '-macos-arm64.tar.gz';
@@ -74,7 +74,12 @@ export function chooseUpdate(candidates) {
   const same = ok.filter((c) => compareVersion(c.release.version, top.release.version) === 0);
   for (const c of same.slice(1)) {
     const a = top.release.asset, b = c.release.asset;
-    if (a.name !== b.name || a.size !== b.size || (a.sha256 && b.sha256 && a.sha256 !== b.sha256)) {
+    // 「信息缺失」不等于「两边不一致」：网页回退路径拿不到资产大小（size=0）、
+    // 也可能拿不到哈希。只有双方都已知且确实不同才判冲突，否则会把可用的备用源误杀，
+    // 反而让"同版双源回退"这个能力形同虚设。
+    const sizeConflict = a.size > 0 && b.size > 0 && a.size !== b.size;
+    const hashConflict = !!a.sha256 && !!b.sha256 && a.sha256 !== b.sha256;
+    if (a.name !== b.name || sizeConflict || hashConflict) {
       const e = new Error('update-source-conflict');
       e.code = 'update-source-conflict';
       throw e;

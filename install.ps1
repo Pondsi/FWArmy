@@ -1,6 +1,6 @@
 # FWArmy installer for Windows x64 (no code-signing certificate required)
 #
-#   irm https://github.com/Pondsi/FWArmy/releases/download/v0.8.4/install.ps1 | iex
+#   irm https://github.com/Pondsi/FWArmy/releases/download/v0.8.5/install.ps1 | iex
 #
 # Downloads the single-file zip, verifies SHA256SUMS, extracts to %LOCALAPPDATA%\FWArmy,
 # and creates a Start Menu shortcut. No admin rights, no auto-start, and never deletes data\.

@@ -52,7 +52,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
-import { compareVersion, parseSemver, normalizeRelease, chooseUpdate } from './update-sources.mjs';
+import { compareVersion, parseSemver, normalizeRelease, chooseUpdate, assetSuffix } from './update-sources.mjs';
 import {
   DhtJieDian,
   DHT_PROTOCOL,
@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.4';
+export const VERSION = '0.8.5';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -3988,7 +3988,7 @@ export async function startServer(options = {}) {
     stable.sort((a, b) => compareVersion(String(b.tag_name || b.tag || '').replace(/^v/i, ''), String(a.tag_name || a.tag || '').replace(/^v/i, '')));
     return stable.slice(0, 5);
   }
-  async function fetchSourceUpdate(source, base, platform) {
+  async function fetchSourceUpdateViaApi(source, base, platform) {
     const releases = await latestStableReleases(base, source);
     if (!releases.length) throw new Error('no-stable-release');
     let lastErr = null;
@@ -4005,6 +4005,67 @@ export async function startServer(options = {}) {
       } catch (e) { lastErr = e; }
     }
     throw lastErr || new Error('no-platform-asset');
+  }
+
+  /**
+   * Gitee 网页回退路径。Gitee 的匿名 API v5 会返回 403（平台策略，换 User-Agent 也无效），
+   * 但网页端与 release 资产下载是公开的。少了这一路，"同版本双源回退"就只剩 GitHub 一条腿，
+   * 而 GitHub 在国内经常拉不动 —— 备用源恰恰是那时候最需要的。
+   *
+   * 做法：`GET/HEAD {repo}/releases/latest` 会 302 到 `repository/blazearchive/<tag>.zip`，
+   * 从最终 URL 里取出 tag；资产与 SHA256SUMS 的地址按 Gitee 固定规则拼
+   * （`{repo}/releases/download/{tag}/{name}`），并从 SHA256SUMS 读回真实哈希。
+   * 资产大小拿不到就留 0 —— `chooseUpdate` 已把「信息缺失」与「两边不一致」区分开。
+   */
+  async function fetchGiteeViaWeb(apiBase, platform) {
+    const m = /^https:\/\/gitee\.com\/api\/v5\/repos\/([^/]+)\/([^/]+)\/?$/.exec(String(apiBase || ''));
+    if (!m) throw new Error('gitee-web-base-unparsable');
+    const suffix = assetSuffix(platform);
+    if (!suffix) throw new Error('no-platform-asset');
+    const web = `https://gitee.com/${m[1]}/${m[2]}`;
+    const latestUrl = `${web}/releases/latest`;
+    /* 用 GET 而不是 HEAD：Gitee 对该路径的 HEAD 回 405（虽然仍带跳转地址，但不能依赖）。
+     * fetch 只在读取时才下载 body，拿到最终 URL 后立刻 cancel，不会真的拉那个几十 MB 的归档。 */
+    let finalUrl = '';
+    try {
+      const res = await fetch(latestUrl, { redirect: 'follow', signal: AbortSignal.timeout(15_000) });
+      finalUrl = String(res.url || '');
+      try { if (res.body) await res.body.cancel(); } catch { /* noop */ }
+    } catch { /* finalUrl 为空则下面抛 gitee-tag-not-found */ }
+    // /releases/latest 会 302 到 repository/blazearchive/<tag>.<zip|tar.gz>，从最终 URL 里取 tag
+    const tm = /\/(?:blazearchive|tag)\/(v?[0-9][0-9A-Za-z+.\-]*)/.exec(finalUrl);
+    if (!tm) throw new Error('gitee-tag-not-found');
+    // 归档后缀必须剥掉，否则得到 `0.8.4.tar.gz` 这种非法 semver
+    const bare = tm[1].replace(/\.(?:zip|tgz|tar\.gz|tar\.bz2|tar\.xz|tar)$/i, '');
+    const tagged = bare.startsWith('v') ? bare : 'v' + bare;
+    const version = tagged.replace(/^v/i, '');
+    if (!parseSemver(version)) throw new Error('release-invalid-semver');
+    const dl = `${web}/releases/download/${tagged}`;
+    const assetName = `FWArmy-${version}${suffix}`;
+    let sha = '';
+    try {
+      const s = await fetch(`${dl}/SHA256SUMS`, { signal: AbortSignal.timeout(15_000) });
+      if (s.ok) {
+        const line = (await s.text()).split(/\r?\n/).find((l) => l.trim().endsWith(assetName));
+        if (line) sha = String(line.trim().split(/[*\s]+/)[0] || '').toLowerCase();
+      }
+    } catch { /* 哈希缺失不致命：安装前仍会按 sumsUrl 校验 */ }
+    return normalizeRelease('gitee', { tag_name: tagged, name: `FWArmy ${tagged}`, html_url: `${web}/releases/tag/${tagged}` }, [
+      { name: assetName, size: 0, browser_download_url: `${dl}/${assetName}`, sha256: sha },
+      { name: 'SHA256SUMS', size: 0, browser_download_url: `${dl}/SHA256SUMS` },
+    ], platform);
+  }
+
+  async function fetchSourceUpdate(source, base, platform) {
+    try {
+      return await fetchSourceUpdateViaApi(source, base, platform);
+    } catch (apiErr) {
+      if (source !== 'gitee') throw apiErr;
+      const viaWeb = await fetchGiteeViaWeb(base, platform);
+      if (!viaWeb || !viaWeb.asset) throw apiErr;
+      log('WARN', `更新检查：Gitee API 不可用（${String(apiErr && apiErr.message || apiErr).slice(0, 100)}），已改走网页路径取到 ${viaWeb.version}`);
+      return viaWeb;
+    }
   }
   async function checkUpdate(manual = false, allowAuto = true) {
     if (updateChecking || updateClosed) return updateView();
