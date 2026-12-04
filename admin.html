@@ -158,6 +158,15 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
     <div class="cards" id="secCards"></div>
     <div class="tablewrap"><table id="secTable"></table></div>
     <div class="toolbar" data-i18n="sec.gc"><button id="secGc" title="清理过期的重放窗口与黑名单条目">清理过期条目</button><button class="danger sm" id="secClear" title="清空全部黑名单（需确认）" data-i18n="sec.clear">清空黑名单…</button></div>
+    <div class="toolbar" style="margin-top:10px">
+      <b data-i18n="sec.blTitle">黑名单条目（可逐条撤销）</b>
+      <span class="muted" id="blCount"></span>
+      <button id="blRefresh" title="重新加载黑名单列表" data-i18n="btn.refresh">刷新</button>
+      <select id="blOrigin" title="按来源筛选/批量清理：本机验收测试留下的条目来源形如 rt-realtest-r1-xxxxxx"></select>
+      <button class="danger sm" id="blByOrigin" title="删除该来源的全部条目（需确认）" data-i18n="sec.blByOrigin">清理该来源…</button>
+    </div>
+    <div class="tablewrap"><table id="blTable"></table></div>
+    <div class="toolbar"><button id="blPrev" data-i18n="sec.blPrev">上一页</button><span class="muted" id="blPage"></span><button id="blNext" data-i18n="sec.blNext">下一页</button></div>
   </div>
   <div class="panel">
     <h2 title="日 / 月 / 总次数与流量，分钟限速及年流量；次数 = 有效凭据的业务请求（含拒绝/失败），流量 = 实际入队与取走的信封字节之和" data-i18n="ov.creds">凭据与用量</h2>
@@ -729,6 +738,7 @@ const I18N = {
 'warn.stopNote':'停止服务器？内存队列中的消息会丢失（TTL 30 秒）。','warn.deleteCred':'删除凭据？使用它的设备将立即无法连接。','warn.delAddr':'删除对外地址','warn.delAnchor':'移除锚点','warn.forcePort':'强制启用端口','warn.killProc':'会结束占用该端口的进程！','warn.delPort':'删除端口','warn.credPortFail':'引用它的凭据将立即失效。','warn.map':'申请端口映射会修改路由器状态。继续？','warn.unmap':'取消本机申请的 NAT-PMP 映射？','warn.secClear':'清空全部黑名单（需确认）？','warn.tlsRegen':'重新生成自签证书？旧指纹作废，客户端需重新固定。','warn.trustFp':'核对指纹一致后点确定信任：','warn.confirmTrust':'与对方管理页核对一致后才信任。','warn.updateNote':'内存队列还有','warn.updateNote2':'条消息，重启会丢失（TTL 30 秒）。仍要更新到','warn.updateNote3':'下载','warn.updateNote4':'、替换程序并重启服务器？data/ 不会被改动。','warn.updateQueue':'队列非空：仍要强制安装？（重启会丢队列）','warn.entryChange':'管理入口端口将改为','warn.entryChange2':'，下次访问用新端口。继续？',
 'upd.state.new':'有新版本','upd.state.latest':'已是最新','upd.state.none':'尚未检查','upd.msg.installing':'正在下载/校验…','upd.msg.staged':'已下载，等待重启','upd.msg.stagedDone':'更新完成，正在完成重启交接…','upd.msg.available':'发现 v','upd.msg.canInstall':'，可以下载并重启','upd.msg.latest':'已是最新','upd.msg.none':'尚未检查','upd.notesEmpty':'（这次发布没有说明）','upd.notesNone':'尚未检查更新。','upd.single':'单文件（可自动替换）','upd.source':'源码（不可自动替换）','upd.err':'错误：','upd.dl':'正在下载/校验…','upd.dlWait':'已下载，等待重启',
 'sec.24h':'24h 窗口','sec.blacklist':'黑名单','sec.origins':'固定来源','sec.tls':'TLS 指纹','sec.on':'已启用','sec.off':'未启用','sec.reason.replay':'重复 msgId','sec.reason.old':'超窗重放','sec.reason.black':'已拉黑','sec.detail.1':'重放窗口：','sec.detail.2':'黑名单：','sec.clearAll':'清空全部黑名单',
+'sec.blTitle':'黑名单条目（可逐条撤销）','sec.blByOrigin':'清理该来源…','sec.blPrev':'上一页','sec.blNext':'下一页','sec.blCount':'共 {n} 条','sec.blPickOrigin':'选择要清理的来源…','sec.blNoOrigin':'（无来源）','sec.blKey':'消息键','sec.blReason':'原因','sec.blOrigin':'来源','sec.blHits':'命中','sec.blFirst':'首次','sec.blLast':'最近','sec.blDel':'撤销','sec.blEmpty':'黑名单为空','sec.blWarnDel':'撤销后该消息会重新被接受（重放防护对它失效）。确定撤销 {k}？','sec.blWarnOrigin':'将删除来源「{o}」的全部 {n} 条黑名单记录，这些消息会重新被接受。确定？','sec.blToastDel':'已撤销 {n} 条','sec.blLoadFail':'读取黑名单失败：','sec.blBadKey':'消息键格式非法，无法撤销',
 'modal.ok':'我已保存','ph.fp':'sha256 十六进制，64 位','ph.env':'C:\\\\certs\\\\fullchain.pem','ph.key':'C:\\\\certs\\\\privkey.pem','ph.hostExtra':'relay.example.com','ph.advNew':'relay.example.com:58588 或 1.2.3.4:59599','ph.anchor':'host 或 host:port，如 1.2.3.4:443','ph.queryFp':'按指纹查询（base32，52 位）',
 'tbl.type':'类型','tbl.desc':'说明','tbl.lastUse':'最近使用','tbl.transport':'传输','tbl.lastTest':'最近测试','tbl.range':'范围','tbl.up':'上行','tbl.down':'下行','tbl.sum':'合计','tbl.relayed':'转发','tbl.delivered':'投递','tbl.offline':'离线','tbl.msgId':'消息 ID','tbl.origin':'来源','tbl.fail':'失败','tbl.lastAtTime':'最近时间','tbl.successFail':'成功/失败',
 'st.errDetail':'异常','st.portNotCfg':'端口未配置','st.portListening':'端口监听中','st.portPaused':'端口暂停','st.portError':'端口异常','st.portOk':'端口可用','st.pinned':'指纹固定','st.untrusted':'未信任','st.plaintext':'明文','st.caVerify':'CA 验证','st.autoFallback':'自动兜底','st.addrFromCred':'地址来自凭证','st.manual':'手动','st.entry':'入口','st.plainHttp':'明文 HTTP','st.leftDays':'剩','st.tlsPill':'TLS ',
@@ -772,6 +782,7 @@ const I18N = {
 'warn.stopNote':'Stop the server? Queued messages are lost (TTL 30s).','warn.deleteCred':'Delete credential? Its devices lose access immediately.','warn.delAddr':'Delete external address','warn.delAnchor':'Remove anchor','warn.forcePort':'Force-enable port','warn.killProc':'This kills the process occupying the port!','warn.delPort':'Delete port','warn.credPortFail':'Credentials referencing it fail immediately.','warn.map':'Requesting port mapping modifies router state. Continue?','warn.unmap':'Remove the NAT-PMP mapping?','warn.secClear':'Clear the whole blacklist?','warn.tlsRegen':'Regenerate the self-signed cert? Old fingerprint becomes invalid.','warn.trustFp':'Verify the fingerprint matches, then confirm: ','warn.confirmTrust':'Trust only after verifying with their admin page.','warn.updateNote':'Queue has','warn.updateNote2':'messages, lost on restart (TTL 30s). Update to','warn.updateNote3':'Download','warn.updateNote4':', replace and restart? data/ is untouched.','warn.updateQueue':'Queue not empty: force install anyway? (queue lost)','warn.entryChange':'Admin entry port will change to','warn.entryChange2':', next visit uses the new port. Continue?',
 'upd.state.new':'Update available','upd.state.latest':'Up to date','upd.state.none':'Not checked','upd.msg.installing':'Downloading/verifying…','upd.msg.staged':'Downloaded, waiting to restart','upd.msg.stagedDone':'Update applied, finalizing restart…','upd.msg.available':'Found v','upd.msg.canInstall':', you can download & restart','upd.msg.latest':'Up to date','upd.msg.none':'Not checked','upd.notesEmpty':'（no notes for this release）','upd.notesNone':'Not checked yet.','upd.single':'Single-file (auto-replaceable)','upd.source':'Source (check only)','upd.err':'Error: ','upd.dl':'Downloading/verifying…','upd.dlWait':'Downloaded, waiting to restart',
 'sec.24h':'24h window','sec.blacklist':'Blacklist','sec.origins':'Pinned origins','sec.tls':'TLS fingerprint','sec.on':'Enabled','sec.off':'Disabled','sec.reason.replay':'Duplicate msgId','sec.reason.old':'Window exceeded','sec.reason.black':'Blacklisted','sec.detail.1':'Replay window: ','sec.detail.2':'Blacklist: ','sec.clearAll':'Clear blacklist',
+'sec.blTitle':'Blacklist entries (revocable one by one)','sec.blByOrigin':'Clear this origin…','sec.blPrev':'Previous','sec.blNext':'Next','sec.blCount':'{n} entries','sec.blPickOrigin':'Pick an origin to clear…','sec.blNoOrigin':'(no origin)','sec.blKey':'Message key','sec.blReason':'Reason','sec.blOrigin':'Origin','sec.blHits':'Hits','sec.blFirst':'First seen','sec.blLast':'Last seen','sec.blDel':'Revoke','sec.blEmpty':'Blacklist is empty','sec.blWarnDel':'Revoking lets this message be accepted again (replay protection no longer applies to it). Revoke {k}?','sec.blWarnOrigin':'This deletes all {n} blacklist entries from origin "{o}"; those messages will be accepted again. Continue?','sec.blToastDel':'Revoked {n} entries','sec.blLoadFail':'Failed to load blacklist: ','sec.blBadKey':'Malformed message key; cannot revoke',
 'modal.ok':'I have saved','ph.fp':'sha256 hex, 64 chars','ph.env':'C:\\\\certs\\\\fullchain.pem','ph.key':'C:\\\\certs\\\\privkey.pem','ph.hostExtra':'relay.example.com','ph.advNew':'relay.example.com:58588 or 1.2.3.4:59599','ph.anchor':'host or host:port, e.g. 1.2.3.4:443','ph.queryFp':'Query by fingerprint (base32, 52)',
 'tbl.type':'Type','tbl.desc':'Notes','tbl.lastUse':'Last used','tbl.transport':'Transport','tbl.lastTest':'Last test','tbl.range':'Scope','tbl.up':'Up','tbl.down':'Down','tbl.sum':'Total','tbl.relayed':'Relayed','tbl.delivered':'Delivered','tbl.offline':'Offline','tbl.msgId':'Message ID','tbl.origin':'Origin','tbl.fail':'Failed','tbl.lastAtTime':'Last seen','tbl.successFail':'OK/Fail',
 'st.errDetail':'Error','st.portNotCfg':'Port not configured','st.portListening':'Port listening','st.portPaused':'Port paused','st.portError':'Port error','st.portOk':'Port OK','st.pinned':'Pinned','st.untrusted':'Untrusted','st.plaintext':'Plaintext','st.caVerify':'CA verified','st.autoFallback':'Auto fallback','st.addrFromCred':'Address from credential','st.manual':'Manual','st.entry':'Entry','st.plainHttp':'Plain HTTP','st.leftDays':'left','st.tlsPill':'TLS ',
@@ -1673,7 +1684,7 @@ function switchTab(name) {
   if (name === 'logs') loadLogs();
   if (name === 'expand' || name === 'frelay') loadExpand();
   if (name === 'tunnel') loadTunnels();
-  if (name === 'overview') loadAcme();
+  if (name === 'overview') { loadAcme(); loadBlacklist(); }
   if (name === 'dht') loadDht();
   if (name === 'update') loadUpdate();
   if (name === 'ports') loadPorts();
@@ -3247,13 +3258,67 @@ $('#exInCredTable').addEventListener('click', async (ev) => {
   } catch (e) { toast(e.message, true); }
 });
 $('#secGc').addEventListener('click', async () => {
-  try { const r = await api('/api/admin/security-gc', {}); toast(`清理完成：黑名单 -${r.blacklistRemoved}，窗口 -${r.replayRemoved}`); await refresh(); }
+  try { const r = await api('/api/admin/security-gc', {}); toast(`清理完成：黑名单 -${r.blacklistRemoved}，窗口 -${r.replayRemoved}`); blOffset = 0; await loadBlacklist(); await refresh(); }
   catch (e) { toast(e.message, true); }
 });
 $('#secClear').addEventListener('click', async () => {
   if (!confirm('清空黑名单会让之前被限制的消息再次被接受。确定？')) return;
-  try { await api('/api/admin/security-clear-blacklist', { confirm: true }); toast('黑名单已清空'); await refresh(); }
+  try { await api('/api/admin/security-clear-blacklist', { confirm: true }); toast('黑名单已清空'); blOffset = 0; await loadBlacklist(); await refresh(); }
   catch (e) { toast(e.message, true); }
+});
+/* ── 黑名单逐条撤销 / 按来源批量清理（R177j）──
+ * 起因：真机验收会在 LIVE 实例留下大量 origin=rt-realtest-r* 的 already-seen 条目，
+ * 原先只有"清空全部"，管理员无法只撤掉测试残留而保留真实防护记录。 */
+let BL = null, blOffset = 0;
+const BL_LIMIT = 50;
+async function loadBlacklist() {
+  try {
+    BL = await api(`/api/admin/security-blacklist?offset=${blOffset}&limit=${BL_LIMIT}`);
+    renderBlacklist();
+  } catch (e) { toast(_t('sec.blLoadFail') + e.message, true); }
+}
+function renderBlacklist() {
+  if (!BL) return;
+  $('#blCount').textContent = _t('sec.blCount').replace('{n}', num(BL.count || 0));
+  const sel = $('#blOrigin');
+  const keep = sel.value;
+  sel.innerHTML = '<option value="">' + esc(_t('sec.blPickOrigin')) + '</option>'
+    + (BL.origins || []).map((o) => `<option value="${esc(o.origin)}">${esc(o.origin || _t('sec.blNoOrigin'))} (${num(o.count)})</option>`).join('');
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  $('#blByOrigin').disabled = !sel.value;
+  $('#blTable').innerHTML =
+    '<tr><th>' + _t('sec.blKey') + '</th><th>' + _t('sec.blReason') + '</th><th>' + _t('sec.blOrigin') + '</th><th>' + _t('sec.blHits') + '</th><th>' + _t('sec.blFirst') + '</th><th>' + _t('sec.blLast') + '</th><th>' + _t('tbl.actions') + '</th></tr>'
+    + ((BL.items || []).map((x) => `<tr><td>${clipFull(x.key, 12)}</td><td>${esc(x.reason)}</td><td class="muted">${esc(x.origin || '—')}</td>`
+      + `<td class="num">${num(x.hits)}</td><td class="muted">${fmtTime(x.firstAt)}</td><td class="muted">${fmtTime(x.lastAt)}</td>`
+      + `<td><button class="sm danger" data-bl-del="${esc(x.key)}">${_t('sec.blDel')}</button></td></tr>`).join('')
+      || `<tr><td colspan="7" class="empty">${_t('sec.blEmpty')}</td></tr>`);
+  const total = BL.count || 0;
+  $('#blPage').textContent = total ? `${blOffset + 1}–${Math.min(blOffset + BL_LIMIT, total)} / ${num(total)}` : '0 / 0';
+  $('#blPrev').disabled = blOffset <= 0;
+  $('#blNext').disabled = blOffset + BL_LIMIT >= total;
+}
+$('#blRefresh').addEventListener('click', () => { blOffset = 0; void loadBlacklist(); });
+$('#blPrev').addEventListener('click', () => { blOffset = Math.max(0, blOffset - BL_LIMIT); void loadBlacklist(); });
+$('#blNext').addEventListener('click', () => { blOffset += BL_LIMIT; void loadBlacklist(); });
+$('#blOrigin').addEventListener('change', () => { $('#blByOrigin').disabled = !$('#blOrigin').value; });
+$('#blTable').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button[data-bl-del]');
+  if (!b) return;
+  const key = b.dataset.blDel;
+  if (!/^[0-9a-f]{12,64}$/i.test(key)) { toast(_t('sec.blBadKey'), true); return; }
+  if (!confirm(_t('sec.blWarnDel').replace('{k}', key))) return;
+  api('/api/admin/security-blacklist-remove', { keys: [key] })
+    .then((j) => { toast(_t('sec.blToastDel').replace('{n}', num(j.removed || 0))); void loadBlacklist(); void refresh(); })
+    .catch((e) => toast(e.message, true));
+});
+$('#blByOrigin').addEventListener('click', () => {
+  const o = $('#blOrigin').value;
+  if (!o) return;
+  const hit = ((BL && BL.origins) || []).find((x) => x.origin === o);
+  if (!confirm(_t('sec.blWarnOrigin').replace('{o}', o).replace('{n}', num(hit ? hit.count : 0)))) return;
+  api('/api/admin/security-blacklist-remove', { origin: o, confirm: true })
+    .then((j) => { toast(_t('sec.blToastDel').replace('{n}', num(j.removed || 0))); blOffset = 0; void loadBlacklist(); void refresh(); })
+    .catch((e) => toast(e.message, true));
 });
 $('#saveCred').addEventListener('click', saveCred);
 $('#saveCfg').addEventListener('click', saveCfg);

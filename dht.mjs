@@ -28,6 +28,10 @@ export const DEFAULT_RPC_TIMEOUT_MS = 1500;
 export const RECORD_VERSION = 1;
 /** 记录新鲜度上限：超过这个年龄的记录视为过期（不接受、不返回） */
 export const DEFAULT_RECORD_TTL_MS = 30 * 60_000;
+/** 记录时间戳容差。**必须 >= DEFAULT_RECORD_TTL_MS**（另加 5 分钟时钟偏差余量）：
+ *  存储侧按 TTL 保留记录，校验侧若用更短容差，"TTL 内、容差外"的记录会被存着、
+ *  被查回、再被判 malformed 拒掉。回归门禁机械断言这条不变量。 */
+export const DEFAULT_TS_TOLERANCE_MS = DEFAULT_RECORD_TTL_MS + 5 * 60_000;
 /** 公开发现记录的固定群密钥（与 WArmy public-discovery 相同：所有人可解，记录本身仍必须签名） */
 export const PUBLIC_DISCOVERY_KEY = () => sha256(Buffer.from('warmy-public-discovery/1', 'utf8'));
 export const DEFAULT_DHT_PORT = 443; // R133 拍板：DHT/锚点默认端口 443（另配 62666）
@@ -311,7 +315,12 @@ export function yanZhengJiLuFeng(env, opts = {}) {
   if (typeof opts.lastSeq === 'number' && env.s <= opts.lastSeq) {
     return fail(JILU_JUJUE['stale-seq'], `记录 seq ${env.s} <= 已见 ${opts.lastSeq}`);
   }
-  const rongcha = opts.tsToleranceMs ?? 10 * 60_000;
+  /* 时间容差必须 **不小于记录 TTL**，否则自相矛盾：存储侧按 DEFAULT_RECORD_TTL_MS
+   * 保留记录（见 removeRecord 的 TTL 判定），校验侧却用更短的容差，于是"TTL 内、
+   * 容差外"的记录会被存着、被别人查到、再被判 malformed 拒掉。
+   * 实测踩过：TTL 30 分钟、容差 10 分钟 ⇒ 一条 27.4 分钟的合法记录被拒（WArmy R348 对拍）。
+   * 额外给 5 分钟时钟偏差余量。回归门禁机械断言 容差 >= TTL，防止再次漂移。 */
+  const rongcha = opts.tsToleranceMs ?? DEFAULT_TS_TOLERANCE_MS;
   if (Math.abs(now() - env.t) > rongcha) return fail(JILU_JUJUE.malformed, `记录时间戳超出容差：${env.t}`);
   const keys = Array.isArray(opts.groupKeys) ? opts.groupKeys : [];
   let jiLu = null;
@@ -571,15 +580,23 @@ export class DhtJieDian {
     const arr = Array.isArray(res.nodes) ? res.nodes : [];
     for (const n of arr) {
       const c = this.contactFromWire(n);
-      if (c) { out.push(c); this.learn(c, addr); }
+      // 第三方联系人：不传回答者地址，避免把回答者的 host/port 补到第三方头上
+      if (c) { out.push(c); this.learn(c); }
     }
     return out;
   }
 
   learn(contact, observedAddr) {
     const before = this.table.size;
-    const host = contact.host && contact.host !== '0.0.0.0' ? contact.host : observedAddr.host;
-    this.table.add({ ...contact, host, port: contact.port || observedAddr.port, lastSeen: this.now() });
+    /* 观察源优先：只要真的从某地址收到了包，host/port 就以**观察值**为准。
+     * 原写法让自报 host/port 压过观察值，且 `contact.port || observedAddr.port`
+     * 会把**回答者的端口拼到第三方自报的 host 上**，产生「某公网 IP × 别人的源端口」
+     * 这类坏条目（如 <公网IP>:445），再经我方 find_node 散播出去形成污染循环。
+     * 第三方条目（无 observedAddr）缺 host/port 一律丢弃，**绝不拿回答者地址去补**。 */
+    const host = observedAddr ? observedAddr.host : contact.host;
+    const port = observedAddr ? observedAddr.port : contact.port;
+    if (!host || !port || host === '0.0.0.0') return;
+    this.table.add({ ...contact, host, port, lastSeen: this.now() });
     if (this.table.size > before) this.stats.nodesLearned += 1;
   }
 

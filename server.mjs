@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.7';
+export const VERSION = '0.8.8';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -3411,6 +3411,9 @@ export async function startServer(options = {}) {
     if (!yanQianMing(agentPub, `tunnel-open|${agentPub}|${ttlSec}|${j.ts}`, j.sig)) return send(res, 401, { ok: false, error: 'bad-signature' });
     const r = tunnelHub.open({ agentPub, ttlSec, credId: c.id });
     if (!r.ok) return send(res, r.error === 'tunnel-limit' ? 503 : 400, { ok: false, error: r.error });
+    // 记账：上游 gate(c) 已挂闸，但若不 record，速率窗口计数永远为 0，
+    // 低限额凭据（如 ratePerMin=5）就能无限开通隧道、绕过自己的限额。R348 §6-③ 实测发现。
+    record(c);
     return send(res, 200, { ok: true, tid: r.tid, expiresAt: r.expiresAt, ttlSec: r.ttlSec, clamped: r.clamped === true, ttlSecMax: r.ttlSecMax, wssPath: '/api/tunnel/peer', agentPath: '/api/tunnel/agent', maxFrameBytes: cfg.tunnel.maxFrameBytes });
   }
 
@@ -3426,6 +3429,7 @@ export async function startServer(options = {}) {
     if (!yanQianMing(agentPub, `tunnel-renew|${tid}|${ttlSec}|${j.ts}`, j.sig)) return send(res, 401, { ok: false, error: 'bad-signature' });
     const r = tunnelHub.renew({ tid, ttlSec, agentPub });
     if (!r.ok) return send(res, r.error === 'unknown-tunnel' ? 404 : 403, { ok: false, error: r.error });
+    record(c); // 与 open 同理：不记账则续期可无限刷，绕过凭据限额
     return send(res, 200, { ok: true, expiresAt: r.expiresAt, ttlSec: r.ttlSec, clamped: r.clamped === true, ttlSecMax: r.ttlSecMax });
   }
 
@@ -5198,10 +5202,74 @@ export async function startServer(options = {}) {
     if (req.method === 'POST' && p === '/api/admin/security-clear-blacklist') {
       const j = await body(req);
       if (j.confirm !== true) return send(res, 400, { ok: false, error: 'confirm-required' });
+      const n = Object.keys(security.blacklist).length;
       security.blacklist = {};
       if (!saveSecurity()) return send(res, 500, { ok: false, error: 'persist-failed' });
-      log('WARN', '管理员清空消息黑名单');
-      return send(res, 200, { ok: true });
+      log('WARN', `管理员清空消息黑名单（${n} 条）`);
+      return send(res, 200, { ok: true, removed: n });
+    }
+    /* 黑名单完整列表（分页）+ 按来源聚合计数。
+     * securityView() 只回最近 20 条样本，管理面要能逐条撤销就必须能看到全部。
+     * key 仍按既有口径只回显前 12 位（与凭据/tid 一致），撤销时按「完整 key 或唯一前缀」解析。 */
+    if (req.method === 'GET' && p === '/api/admin/security-blacklist') {
+      const all = Object.entries(security.blacklist)
+        .sort((a, b) => (b[1].lastAt || 0) - (a[1].lastAt || 0));
+      const limit = Math.min(Math.max(Number(u.searchParams.get('limit')) || 50, 1), 500);
+      const offset = Math.max(Number(u.searchParams.get('offset')) || 0, 0);
+      const byOrigin = {};
+      for (const [, v] of all) { const o = String(v.origin || ''); byOrigin[o] = (byOrigin[o] || 0) + 1; }
+      return send(res, 200, {
+        ok: true, count: all.length, offset, limit,
+        items: all.slice(offset, offset + limit).map(([k, v]) => ({
+          key: k.slice(0, 12), reason: v.reason, firstAt: v.firstAt, lastAt: v.lastAt, hits: v.hits, origin: v.origin || '',
+        })),
+        origins: Object.entries(byOrigin).sort((a, b) => b[1] - a[1]).map(([origin, count]) => ({ origin, count })),
+      });
+    }
+    /**
+     * 撤销黑名单：三种粒度，互斥使用。
+     *  - keys: [...]  逐条（页面所见的 12 位前缀或完整 key 都认；前缀命中多条 → 该条报 ambiguous，绝不猜）
+     *  - origin: "…"  按来源批量清理（测试残留最常见的需求），需 confirm
+     *  - all: true    全清，需 confirm（与 security-clear-blacklist 等价，保留旧端点兼容）
+     * 删除即持久化；不存在的 key 如实回报，不静默当成成功。
+     */
+    if (req.method === 'POST' && p === '/api/admin/security-blacklist-remove') {
+      const j = await body(req).catch(() => ({}));
+      const keys = Object.keys(security.blacklist);
+      const hasKeys = Array.isArray(j.keys) && j.keys.length > 0;
+      const hasOrigin = typeof j.origin === 'string' && j.origin.trim() !== '';
+      const wantsAll = j.all === true;
+      if ([hasKeys, hasOrigin, wantsAll].filter(Boolean).length !== 1) {
+        return send(res, 400, { ok: false, error: 'bad-request', hint: 'keys / origin / all 三者必须且只能给一个' });
+      }
+      if ((hasOrigin || wantsAll) && j.confirm !== true) return send(res, 400, { ok: false, error: 'confirm-required' });
+      let targets = [];
+      const notFound = [], ambiguous = [];
+      if (wantsAll) targets = keys;
+      else if (hasOrigin) {
+        const o = j.origin.trim();
+        targets = keys.filter((k) => String(security.blacklist[k].origin || '') === o);
+        if (!targets.length) return send(res, 404, { ok: false, error: 'unknown-origin', origin: o });
+      } else {
+        for (const raw of j.keys.slice(0, 500)) {
+          const s = String(raw || '').replace(/…\s*$/, '').trim().toLowerCase();
+          if (!/^[0-9a-f]{12,64}$/.test(s)) { notFound.push(String(raw)); continue; }
+          if (security.blacklist[s]) { targets.push(s); continue; }
+          const hits = keys.filter((k) => k.startsWith(s));
+          if (hits.length === 1) targets.push(hits[0]);
+          else if (hits.length > 1) ambiguous.push(s);
+          else notFound.push(s);
+        }
+      }
+      targets = [...new Set(targets)];
+      for (const k of targets) delete security.blacklist[k];
+      if (targets.length && !saveSecurity()) return send(res, 500, { ok: false, error: 'persist-failed' });
+      if (targets.length) log('WARN', `管理员撤销消息黑名单 ${targets.length} 条${hasOrigin ? '（来源 ' + j.origin.trim() + '）' : wantsAll ? '（全部）' : ''}`);
+      const status = targets.length ? 200 : (ambiguous.length ? 409 : 404);
+      return send(res, status, {
+        ok: targets.length > 0, removed: targets.length, notFound, ambiguous,
+        remaining: Object.keys(security.blacklist).length,
+      });
     }
     if (req.method === 'GET' && p === '/api/admin/tls') return send(res, 200, { ok: true, tls: tlsPublicView(), config: cfg.tls });
     if (req.method === 'POST' && p === '/api/admin/tls') {
