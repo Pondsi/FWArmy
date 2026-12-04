@@ -32,6 +32,9 @@ export const DEFAULT_RECORD_TTL_MS = 30 * 60_000;
  *  存储侧按 TTL 保留记录，校验侧若用更短容差，"TTL 内、容差外"的记录会被存着、
  *  被查回、再被判 malformed 拒掉。回归门禁机械断言这条不变量。 */
 export const DEFAULT_TS_TOLERANCE_MS = DEFAULT_RECORD_TTL_MS + 5 * 60_000;
+/** 未验证联系人（只从别人 find_node 回包里听说、我方从未直接收到过它的包）的保留期。
+ *  到期即清，避免坏条目靠互相转发永生。直接观察到的联系人不受此限。 */
+export const DEFAULT_UNVERIFIED_CONTACT_TTL_MS = 10 * 60_000;
 /** 公开发现记录的固定群密钥（与 WArmy public-discovery 相同：所有人可解，记录本身仍必须签名） */
 export const PUBLIC_DISCOVERY_KEY = () => sha256(Buffer.from('warmy-public-discovery/1', 'utf8'));
 export const DEFAULT_DHT_PORT = 443; // R133 拍板：DHT/锚点默认端口 443（另配 62666）
@@ -224,14 +227,24 @@ export class LuyouBiao {
     if (!tong) { tong = []; this.buckets.set(idx, tong); }
     const cur = tong.find((c) => c.id.equals(contact.id));
     if (cur) {
-      cur.host = contact.host;
-      cur.port = contact.port;
-      cur.lastSeen = contact.lastSeen;
+      /* 已验证条目的地址只能由**直接观察**更新；第三方转述不得改写活节点的 host/port，
+       * 否则坏条目能把活节点的地址改成错的（比污染新增条目更隐蔽）。 */
+      if ((contact.lastSeen || 0) > 0 || (cur.lastSeen || 0) === 0) {
+        cur.host = contact.host;
+        cur.port = contact.port;
+      }
+      /* 单调不倒退：第三方转述（lastSeen=0，从未直接观察）不得把已验证条目降级成未验证，
+       * 否则坏条目只要被反复转述就能挤掉活节点。 */
+      cur.lastSeen = Math.max(cur.lastSeen || 0, contact.lastSeen || 0);
       if (contact.zhiWen) cur.zhiWen = contact.zhiWen;
       return;
     }
     if (tong.length >= this.k) {
       tong.sort((a, b) => a.lastSeen - b.lastSeen);
+      /* 桶满时优先保留直接观察过的节点：未验证的新条目不得顶掉已验证的旧条目
+       * （Kademlia 偏好已知存活 contacts）。原写法无条件淘汰 LRU，
+       * 于是别人转述来的坏条目能挤掉真正活着的节点。 */
+      if ((tong[0].lastSeen || 0) > 0 && (contact.lastSeen || 0) === 0) return;
       tong.shift();
     }
     tong.push({ ...contact });
@@ -516,7 +529,10 @@ export class DhtJieDian {
     if (id.length !== DHT_ID_LENGTH) return null;
     return {
       id, host: typeof o.host === 'string' && o.host.length > 0 ? o.host : '',
-      port: o.port, lastSeen: this.now(),
+      /* lastSeen=0 表示"只是听别人说的，我方从未直接收到过它的包"。
+       * 原写法盖 this.now()，等于给未验证条目伪造新鲜度：坏条目每被转述一次就刷新一次，
+       * 永不变旧、永不过期，还能在桶满时挤掉活节点。是否验证过由 learn(…, observedAddr) 决定。 */
+      port: o.port, lastSeen: 0,
       zhiWen: typeof o.fp === 'string' ? o.fp : undefined,
     };
   }
@@ -596,7 +612,10 @@ export class DhtJieDian {
     const host = observedAddr ? observedAddr.host : contact.host;
     const port = observedAddr ? observedAddr.port : contact.port;
     if (!host || !port || host === '0.0.0.0') return;
-    this.table.add({ ...contact, host, port, lastSeen: this.now() });
+    /* 只有真的从某地址收到过包才算"已验证"（lastSeen=当前时间）。
+     * 第三方转述保持 lastSeen=0，并记录首次入表时间供 GC 到期清理。 */
+    const lastSeen = observedAddr ? this.now() : (contact.lastSeen || 0);
+    this.table.add({ ...contact, host, port, lastSeen, addedAt: contact.addedAt ?? this.now() });
     if (this.table.size > before) this.stats.nodesLearned += 1;
   }
 
@@ -790,6 +809,12 @@ export class DhtJieDian {
   /** TTL 清理 + 本机记录 LRU/字节上限 + seqLocal 上限；网络侧仍受 MAX_STORE_KEYS/BYTES 独立约束。 */
   gc() {
     const now = this.now();
+    /* 未验证联系人到期清理：只从别人回包里听说、我方始终没直接收到过它的包的条目，
+     * 超过保留期就丢掉。否则坏条目靠节点间互相转述可以无限续命（实测 6 条 :445 就是这样存活的）。 */
+    for (const c of this.table.list()) {
+      if ((c.lastSeen || 0) > 0) continue;
+      if (now - (c.addedAt || now) > DEFAULT_UNVERIFIED_CONTACT_TTL_MS) this.table.remove(c.id);
+    }
     for (const [key, env] of [...this.store]) {
       if (now - env.t > DEFAULT_RECORD_TTL_MS) this.removeRecord(key);
     }
@@ -920,7 +945,13 @@ export class DhtJieDian {
           const b = fromB64u(String(xiaoXi.target || ''));
           if (b.length === DHT_ID_LENGTH) target = b;
         } catch { /* 默认自己 */ }
-        const nodes = this.table.closest(target, this.k).map((c) => this.contactOf(c));
+        /* 只散播我方**直接观察过**的节点（lastSeen>0）。原写法把只是听说的第三方条目
+         * 一并回给对方，坏条目于是在全网互相转发、越传越多（WArmy R348 §4.2 实测）。
+         * 未验证条目仍会被我方尝试查询（查到即升级为已验证），但不再替别人传播。 */
+        const nodes = this.table.closest(target, this.table.size)
+          .filter((c) => (c.lastSeen || 0) > 0)
+          .slice(0, this.k)
+          .map((c) => this.contactOf(c));
         if (!nodes.some((n) => n.id === b64u(this.id))) nodes.push(this.selfWireContact());
         this.reply(port, host, rid, 'nodes', { nodes: nodes.slice(0, this.k) });
         return;

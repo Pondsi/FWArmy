@@ -33,8 +33,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.8/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.8/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.9/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.9/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -153,6 +153,7 @@ FWArmy is a single event-driven process designed to stay responsive under large 
 - Coalesced DHT publishes per target, preventing registration bursts from creating overlapping RPC storms.
 - DHT bootstrap skips the node's own address/port and probes up to four anchors in parallel, avoiding NAT-hairpin stalls.
 - Local DHT service/locator records have a 30-minute TTL plus LRU key/byte caps; offline locator bookkeeping is pruned.
+- DHT contacts learned only from a peer's reply are kept unverified: they are never re-advertised, expire after 10 minutes, and cannot evict a directly observed node from a full bucket. Record timestamp tolerance is derived from the record TTL so a record cannot be stored yet rejected as stale.
 - Admin statistics cache only the expensive credential page; totals, queues, security, and update status stay live, with a bounded page cache.
 - Exact 60-second DHT per-source windows with a global source-table cap.
 - Bounded queues, logs, request bodies, connections, and update downloads; log rotation closes and reopens the active stream.
