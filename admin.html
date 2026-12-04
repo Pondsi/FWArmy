@@ -162,7 +162,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
       <b data-i18n="sec.blTitle">黑名单条目（可逐条撤销）</b>
       <span class="muted" id="blCount"></span>
       <button id="blRefresh" title="重新加载黑名单列表" data-i18n="btn.refresh">刷新</button>
-      <select id="blOrigin" title="按来源筛选/批量清理：本机验收测试留下的条目来源形如 rt-realtest-r1-xxxxxx"></select>
+      <select id="blOrigin" title="按来源筛选/批量清理：可只清掉某一来源（例如自动化测试）留下的条目，保留其余防护记录"></select>
       <button class="danger sm" id="blByOrigin" title="删除该来源的全部条目（需确认）" data-i18n="sec.blByOrigin">清理该来源…</button>
     </div>
     <div class="tablewrap"><table id="blTable"></table></div>
@@ -3267,7 +3267,7 @@ $('#secClear').addEventListener('click', async () => {
   catch (e) { toast(e.message, true); }
 });
 /* ── 黑名单逐条撤销 / 按来源批量清理（R177j）──
- * 起因：真机验收会在 LIVE 实例留下大量 origin=rt-realtest-r* 的 already-seen 条目，
+ * 起因：自动化验收会在实例留下大量同一来源的 already-seen 条目，
  * 原先只有"清空全部"，管理员无法只撤掉测试残留而保留真实防护记录。 */
 let BL = null, blOffset = 0;
 const BL_LIMIT = 50;
