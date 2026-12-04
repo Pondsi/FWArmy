@@ -51,6 +51,44 @@ const die = (msg) => {
 
 const sha256File = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
+/* ── 版本一致性硬门（R177f 防再发）──────────────────────────────────────────
+ * 起因：0.8.5 的 CI 四平台全挂在 Installer smoke —— install.sh/install.ps1 的
+ * **默认版本号**才是拼归档文件名用的，当时只改了注释里的示例 URL，默认值仍是
+ * 0.8.4，于是构建产出 0.8.5、安装器去找 0.8.4，必然失败。本地门禁不跑安装器
+ * 冒烟，所以漏到了 CI 才炸。这里在打包阶段就把所有版本位点对齐检查掉。 */
+{
+  const readIf = (rel) => { const p = path.join(ROOT, rel); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null; };
+  const checks = [];
+  const sh = readIf('install.sh');
+  if (sh !== null) {
+    const m = /VERSION="\$\{FWARMY_VERSION:-([0-9][^}]*)\}"/.exec(sh);
+    checks.push(['install.sh 默认 VERSION', m ? m[1] : '(未找到)']);
+  }
+  const ps = readIf('install.ps1');
+  if (ps !== null) {
+    const m = /\$env:FWARMY_VERSION\s*\)\s*\{\s*\$env:FWARMY_VERSION\s*\}\s*else\s*\{\s*'([^']+)'/.exec(ps);
+    checks.push(['install.ps1 默认 $Version', m ? m[1] : '(未找到)']);
+  }
+  const srv = readIf('server.mjs');
+  if (srv !== null) {
+    const m = /export const VERSION = '([^']+)'/.exec(srv);
+    checks.push(['server.mjs export VERSION', m ? m[1] : '(未找到)']);
+  }
+  for (const rel of ['README.md', '说明.md']) {
+    const t = readIf(rel);
+    if (t === null) continue;
+    const urls = [...t.matchAll(/gitee\.com\/pondsi\/FWArmy\/releases\/download\/v([0-9][0-9A-Za-z.\-]*)\/install\.(?:sh|ps1)/g)].map((x) => x[1]);
+    for (const v of urls) checks.push([`${rel} 里的 Gitee 安装地址版本`, v]);
+  }
+  const bad = checks.filter(([, v]) => v !== VERSION);
+  if (bad.length) {
+    die(`版本位点与 package.json（${VERSION}）不一致，发布必然在 Installer smoke 失败：\n`
+      + bad.map(([k, v]) => `  - ${k} = ${v}`).join('\n')
+      + '\n请把所有版本位点一起改（注意 install.sh/install.ps1 的**默认值**，不只是注释里的示例 URL）。');
+  }
+  console.log(`版本一致性校验通过：${checks.length} 个位点均为 ${VERSION}`);
+}
+
 // ── 干净 staging：dist/data、server.log、secret.key 一律禁止 ──────────────
 if (fs.existsSync(path.join(DIST, 'data'))) {
   die(`发现 ${path.join(DIST, 'data')}（运行时数据）。打包禁止携带 data/；请先删除 dist/data 再打包。`);
