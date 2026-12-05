@@ -33,8 +33,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.12/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.12/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.13/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.13/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -59,7 +59,7 @@ WArmy A ── register / heartbeat / poll ──► FWArmy ◄── relay (que
 - **Fair use:** per-credential rate limits and request/byte quotas by minute, day, month, and year.
 - **Built-in shared credentials:** public credentials are included for out-of-the-box connectivity. They can be disabled or deleted; deletion is remembered.
 - **DHT discovery:** peers locate each other without a central directory. DHT never replaces credential or TLS-pin verification.
-- **Web tunnel (opt-in):** relay opaque encrypted frames between a phone browser and a desktop behind NAT, so the desktop needs no public IP and no port forwarding. FWArmy never parses, queues, or persists the frames and holds no keys.
+- **Web tunnel (on by default):** relay opaque encrypted frames between a phone browser and a desktop behind NAT, so the desktop needs no public IP and no port forwarding. FWArmy never parses, queues, or persists the frames and holds no keys.
 - **Automatic TLS certificates:** optional ACME mode (Let's Encrypt or Google Trust Services) with HTTP-01 or DNS-01 challenges, automatic renewal, and hot reload. Renewal failure never interrupts the running server.
 - **Inbound reachability probe:** ask a peer on the public internet to actually connect, instead of only testing yourself. Fixes false negatives on routers without NAT hairpinning.
 - **Automatic updates:** check, download, verify, stage, restart, and roll back from the admin page.
@@ -83,7 +83,9 @@ The built-in console supports 27 UI languages and covers:
 
 ## Web tunnel
 
-The tunnel lets a phone browser reach a desktop application on a machine that has **no public IP and no port forwarding**. It is **disabled by default**.
+The tunnel lets a phone browser reach a desktop application on a machine that has **no public IP and no port forwarding**. It is **enabled by default** since 0.8.13; turn it off on the Web Tunnel page if you do not want this machine to relay for others.
+
+Upgrading from an earlier version migrates a never-customised tunnel config to enabled once. If you had explicitly turned the tunnel off while leaving every other limit at its default, that upgrade turns it back on once — the config cannot distinguish those two cases. Turning it off again after upgrading is preserved across restarts.
 
 FWArmy acts as a **frame pump**, not as a reverse proxy:
 
@@ -158,7 +160,11 @@ FWArmy is a single event-driven process designed to stay responsive under large 
 - Exact 60-second DHT per-source windows with a global source-table cap.
 - Bounded queues, logs, request bodies, connections, and update downloads; log rotation closes and reopens the active stream.
 
-A local 100,000-credential benchmark measured credential pagination at roughly **5 ms median / 6 ms p95** and admin statistics at **17 ms median / 40 ms p95**. A **six-hour soak under continuous relay traffic** (2,149 deliveries, all accepted) kept resident memory within a **272–303 MiB** band, with event-loop latency at **15.5 ms median / 16.2 ms p95 / 16.7 ms p99**. Memory drift measured across three long runs (60 min, 65 min, 6 h) was **−2.7, −3.3 and +2.6 MiB/hour** — small against the band and inconsistent in sign, so these runs neither prove nor rule out a slow leak. These are local synthetic measurements, not a guarantee for every network or hardware profile.
+A local 100,000-credential benchmark measured credential pagination at roughly **5 ms median / 6 ms p95** and admin statistics at **17 ms median / 40 ms p95**. A **six-hour soak under continuous relay traffic** (2,149 deliveries, all accepted) kept resident memory within a **272–303 MiB** band, with event-loop latency at **15.5 ms median / 16.2 ms p95 / 16.7 ms p99**. Memory drift measured across three long runs (60 min, 65 min, 6 h) was **−2.7, −3.3 and +2.6 MiB/hour** — small against the band and inconsistent in sign.
+
+That ambiguity has since been resolved by measuring **live objects instead of RSS**. A 90-minute run at the same 100,000-credential scale, taking V8 heap snapshots after forced garbage collection and comparing a loaded instance against an idle control, found live heap essentially flat (**186.34 → 186.83 MiB, +0.26%**), while RSS was 514–518 MiB — roughly **64% of RSS was uncollected garbage and allocator slack**, which is why the RSS slopes were noisy. The only object classes growing linearly were attributed by difference-in-differences to the replay-deduplication map, which has a hard cap of 50,000 entries and hourly pruning; at a measured ~133 bytes per entry its worst case is about **6.4 MiB**. **No unbounded leak was found.** Eviction at the cap was not directly observed (reaching it takes about six days at that traffic rate), so the bound rests on the source-level cap plus the measured per-entry cost.
+
+Over the public internet, a 40-round 8 KiB relay/poll exchange against a real public anchor measured **relay 182 ms median / 1212 ms p95 / 1242 ms p99** and **poll 176 / 1286 / 1598 ms**, with all 40 messages delivered. Each request opened a fresh TLS connection, so the tail reflects handshakes rather than steady-state throughput. Loopback figures are two orders of magnitude lower and must not be quoted as public-network performance. These are local synthetic measurements, not a guarantee for every network or hardware profile.
 
 ## FAQ
 

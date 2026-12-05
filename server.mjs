@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.12';
+export const VERSION = '0.8.13';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -1363,6 +1363,14 @@ export async function startServer(options = {}) {
   cfg.tls = normTlsCfg(cfgRaw && cfgRaw.tls);
   cfg.dht = normDhtCfg(cfgRaw && cfgRaw.dht);
   cfg.tunnel = normTunnelCfg(cfgRaw && cfgRaw.tunnel);
+  // R178：tunnel 改为默认开启。旧版启动即 saveCfg() 把 enabled:false 落盘，故光改默认常量对现存安装无效，
+  // 必须一次性迁移。判据：归一化后的 tunnel 恰等于「旧默认（enabled:false）」⇒ 视为从未自定义，翻到新默认；
+  // 用户改过任何字段则尊重其 enabled 值。标记持久化，避免用户此后手动关闭又被下次启动翻回开启。
+  if (!cfg.tunnelDefaultOnApplied) {
+    const legacyTunnel = normTunnelCfg({ enabled: false });
+    if (JSON.stringify(cfg.tunnel) === JSON.stringify(legacyTunnel)) cfg.tunnel = normTunnelCfg({});
+    cfg.tunnelDefaultOnApplied = true;
+  }
   cfg.probe = normProbeCfg(cfgRaw && cfgRaw.probe);
   // 自动重启配置规范化（intervalHours 1–100000 小时；nextAt 非未来时间戳清零）
   const arRaw = (cfgRaw && cfgRaw.autorestart) || {};

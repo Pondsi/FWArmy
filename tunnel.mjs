@@ -35,7 +35,7 @@ export const TUNNEL_CLOSE_REASONS = {
 };
 
 export const TUNNEL_DEFAULTS = {
-  enabled: false,             // 默认关闭（与 WArmy「服务默认关闭」一致）
+  enabled: true,              // R178 主人拍板：每台 FWArmy 默认开启隧道（此前默认关闭）
   maxTunnels: 32,             // 每实例最大隧道数
   maxPeersPerTunnel: 1,       // 每终端一条隧道 ⇒ 默认 1
   maxFrameBytes: 256 * 1024,  // 单帧上限（与 WArmy 约定一致）
@@ -69,7 +69,8 @@ export function normTunnelCfg(raw) {
     return Number.isFinite(n) && n >= lo && n <= hi ? Math.floor(n) : def;
   };
   return {
-    enabled: t.enabled === true,
+    // 缺省走默认（R178 起为 true）；显式 false 必须被尊重，不能被默认值覆盖
+    enabled: t.enabled === undefined ? d.enabled === true : t.enabled === true,
     maxTunnels: num(t.maxTunnels, 1, 4096, d.maxTunnels),
     maxPeersPerTunnel: num(t.maxPeersPerTunnel, 1, 64, d.maxPeersPerTunnel),
     maxFrameBytes: num(t.maxFrameBytes, 1024, 8 * 1024 * 1024, d.maxFrameBytes),
@@ -107,7 +108,7 @@ export class TunnelHub {
     /** 来源 IP → { minute, count, fails, bannedUntil } */
     this.peerIps = new Map();
     this.instanceBytes = { minute: 0, count: 0, bytes: 0 };
-    this.stats = { opened: 0, closed: 0, peerAccepted: 0, peerRejected: 0, framesRelayed: 0, bytesRelayed: 0, droppedNoAgent: 0, rejectedLimit: 0 };
+    this.stats = { opened: 0, closed: 0, peerAccepted: 0, peerRejected: 0, framesRelayed: 0, bytesRelayed: 0, droppedNoAgent: 0, droppedNoPeer: 0, rejectedLimit: 0 };
     this.gcTimer = setInterval(() => this.gc(), 30_000);
     this.gcTimer.unref();
   }
@@ -215,7 +216,7 @@ export class TunnelHub {
     conn.onBytes = onBytes;
     conn.onMessage = (data) => {
       // agent → 所有 peer：盲转发，不解析
-      if (!t.peers.size) { this.stats.droppedNoAgent++; return; } // 无人接收即丢弃（不排队）
+      if (!t.peers.size) { this.stats.droppedNoPeer++; return; } // 无 peer 接收即丢弃（不排队）；与 peer→agent 方向的 droppedNoAgent 分开计
       for (const p of [...t.peers]) {
         if (p.closed) continue;
         if (!this._bandwidthOk(t, data.length)) { this._destroy(t, WS_CLOSE.BANDWIDTH_LIMIT, 'bandwidth-limit'); return; }
