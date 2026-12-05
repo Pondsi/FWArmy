@@ -33,8 +33,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.11/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.11/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.12/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.12/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -158,7 +158,7 @@ FWArmy is a single event-driven process designed to stay responsive under large 
 - Exact 60-second DHT per-source windows with a global source-table cap.
 - Bounded queues, logs, request bodies, connections, and update downloads; log rotation closes and reopens the active stream.
 
-A local 100,000-credential benchmark measured credential pagination at roughly **5 ms median / 6 ms p95**, admin statistics at **17 ms median / 40 ms p95**, and event-loop latency at **16.2 ms p95**. A **65-minute soak under continuous relay traffic** (388 deliveries, all accepted) held resident memory in a **275–301 MiB** band with no upward trend, and event-loop latency stayed at **15.5 ms median / 16.2 ms p95 / 16.7 ms p99**. These are local synthetic measurements, not a guarantee for every network or hardware profile.
+A local 100,000-credential benchmark measured credential pagination at roughly **5 ms median / 6 ms p95** and admin statistics at **17 ms median / 40 ms p95**. A **six-hour soak under continuous relay traffic** (2,149 deliveries, all accepted) kept resident memory within a **272–303 MiB** band, with event-loop latency at **15.5 ms median / 16.2 ms p95 / 16.7 ms p99**. Memory drift measured across three long runs (60 min, 65 min, 6 h) was **−2.7, −3.3 and +2.6 MiB/hour** — small against the band and inconsistent in sign, so these runs neither prove nor rule out a slow leak. These are local synthetic measurements, not a guarantee for every network or hardware profile.
 
 ## FAQ
 
