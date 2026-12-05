@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.13';
+export const VERSION = '0.8.14';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -2788,12 +2788,17 @@ export async function startServer(options = {}) {
   }
 
   /* ── TLS（默认自签 + 指纹固定；用户证书；ACME 自动证书；显式关闭）──────────────── */
+  // ACME 管理器在下方（HTTP 挑战存储就绪后）才构造，而启动期的 loadOrCreateTls 会先走到这里。
+  // 提前声明为 null，避免 TDZ ReferenceError 让 acme 模式的实例**启动即崩**；
+  // 此时按注释承诺回退自签证书保证能启动，签发成功后由 onCert 钩子热加载替换。
+  let acmeManager = null;
   /**
    * ACME 模式下把已签发的证书恢复到 TLS_DIR，复用下面"有效则复用"的既有逻辑。
    * 还没签发过（或剩余有效期不足 7 天）时会先生成自签证书保证服务能启动，
    * 签发成功后由 onCert 钩子热加载替换——**任何情况下都不会因为 ACME 失败而启动不了**。
    */
   function restoreAcmeCertToDisk() {
+    if (!acmeManager) return null;
     const r = acmeManager.restore();
     if (!r) return null;
     try {
@@ -5527,7 +5532,7 @@ export async function startServer(options = {}) {
   const probeService = createProbeService({ cfg: () => cfg.probe, log });
   const acmeChallenges = createHttpChallengeStore();
   const acmeFile = (name) => path.join(TLS_DIR, name);
-  const acmeManager = new AcmeManager({
+  acmeManager = new AcmeManager({
     cfg: () => ({ ...cfg.tls, dnsCredential: acmeDnsCredential }),
     load: (name) => { try { const raw = fs.readFileSync(acmeFile(name), 'utf8'); return raw.startsWith('enc:v1:') ? secret.open(raw, 'acme.' + name) : raw; } catch { return null; } },
     save: (name, value) => {

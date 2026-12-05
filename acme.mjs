@@ -16,6 +16,8 @@
 import crypto from 'node:crypto';
 
 export const ACME_LETSENCRYPT_PROD = 'https://acme-v02.api.letsencrypt.org/directory';
+/** RFC 8555 §6.1 要求的客户端标识；缺失会被 Pebble 等实现直接拒为 400 malformed。 */
+export const ACME_USER_AGENT = 'FWArmy-ACME/1.0';
 export const ACME_LETSENCRYPT_STAGING = 'https://acme-staging-v02.api.letsencrypt.org/directory';
 export const ACME_GOOGLE_PROD = 'https://dv.acme-v02.api.pki.goog/directory';
 
@@ -244,7 +246,10 @@ export class AcmeClient {
   }
 
   async _req(url, init = {}) {
-    const r = await this.fetchImpl(url, init);
+    // RFC 8555 §6.1：客户端应带 User-Agent。Pebble（Let's Encrypt 官方测试实现）对缺失 UA 直接回
+    // 400 malformed，真实 CA 互操作同样需要它。原先所有 ACME 请求都不带 UA，是模拟 CA 查不出的缺陷。
+    const headers = { 'user-agent': ACME_USER_AGENT, ...(init.headers || {}) };
+    const r = await this.fetchImpl(url, { ...init, headers });
     const n = r.headers.get('replay-nonce');
     if (n) this.nonce = n;
     return r;
@@ -259,23 +264,29 @@ export class AcmeClient {
   }
 
   async _signed(url, payload, { useKid = true } = {}) {
-    if (!this.nonce) await this.newNonce();
-    const body = signJws({ privateKey: this.accountKey, url, nonce: this.nonce, kid: useKid && this.accountUrl ? this.accountUrl : undefined, payload });
-    const r = await this._req(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/jose+json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
-    });
-    const text = await r.text();
-    let j = null; try { j = JSON.parse(text); } catch { /* noop */ }
-    if (!r.ok) {
+    // RFC 8555 §6.5：服务端回 badNonce 时，客户端必须取新 nonce 重试。
+    // 原先没有重试，真实 CA（Pebble 实测首个 POST 即被拒）下签发会直接失败；
+    // 此前用模拟 CA 的门禁查不出这一条。
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!this.nonce) await this.newNonce();
+      const body = signJws({ privateKey: this.accountKey, url, nonce: this.nonce, kid: useKid && this.accountUrl ? this.accountUrl : undefined, payload });
+      const r = await this._req(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/jose+json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const text = await r.text();
+      let j = null; try { j = JSON.parse(text); } catch { /* noop */ }
+      if (r.ok) return { status: r.status, body: j, location: r.headers.get('location') || '' };
       const detail = j && j.detail ? j.detail : text.slice(0, 200);
+      const isBadNonce = r.status === 400 && /badNonce/i.test(String((j && j.type) || '') + ' ' + detail);
+      if (isBadNonce && attempt < 2) { this.nonce = null; await this.newNonce(); continue; }
       const err = new Error(`ACME 请求失败 ${url} → HTTP ${r.status}：${detail}`);
       err.status = r.status; err.detail = detail; err.body = j;
       throw err;
     }
-    return { status: r.status, body: j, location: r.headers.get('location') || '' };
+    throw new Error(`ACME 请求失败 ${url}：badNonce 重试耗尽`);
   }
 
   async loadDirectory() {
