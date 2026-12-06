@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.14';
+export const VERSION = '0.8.15';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -131,7 +131,9 @@ const EXPAND_DEFAULT_PORT = 58588;
 /** 中继页业务凭据默认端口（R133 用户拍板：中继默认 59599）。 */
 const CRED_DEFAULT_PORT = 59599;
 /** 默认业务监听端口列表（R147：管理入口 8787 + 中继 59599 + 扩网 58588——R142 曾加 TCP 443/62666，用户拍板移除：443 TCP 通常被占且无业务必要，62666 只需 UDP DHT）。 */
-const DEFAULT_PORTS = [8787, CRED_DEFAULT_PORT, EXPAND_DEFAULT_PORT];
+/** R178b 主人拍板：手机 Web / 隧道 peer 专用端口，默认加入、启动自愈、**不可删除/停用/改为入口**。 */
+export const MOBILE_PORT = 57577;
+const DEFAULT_PORTS = [8787, CRED_DEFAULT_PORT, EXPAND_DEFAULT_PORT, MOBILE_PORT];
 /** R142 的过渡默认（含 TCP 443/62666）：恰等于它的配置自动回退到 3 个默认端口（用户自定义过的端口列表不动）。 */
 const R142_DEFAULT_PORTS = [8787, CRED_DEFAULT_PORT, EXPAND_DEFAULT_PORT, 443, 62666];
 /** R167：内置公用扩网——F中继（被扩网）默认携带 1 条公用接入凭据 + 扩网（出站）默认携带 2 条已验证对端（内置即已信任，无需再次指纹对比）。 */
@@ -1393,6 +1395,13 @@ export async function startServer(options = {}) {
       log('WARN', `端口自愈：检测到默认端口缺失（${missingDefaults.join(', ')}，通常由旧版更新/--port 覆盖导致），已自动补回：${cfg.ports.join(', ')}`);
     }
   }
+  // R178b：手机 Web 专用端口必须恒在。normPorts 有 16 个上限，极端配置下补回可能被截断，
+  // 故在此显式保证（插到入口之后，不占用入口位）。
+  if (!cfg.ports.includes(MOBILE_PORT)) {
+    cfg.ports = [...cfg.ports.slice(0, 1), MOBILE_PORT, ...cfg.ports.slice(1)];
+    if (!saveCfg()) log('WARN', `保留端口 ${MOBILE_PORT} 补回后保存 config.json 失败`);
+    log('WARN', `端口自愈：手机 Web 专用端口 ${MOBILE_PORT} 缺失，已强制补回`);
+  }
   // R138：语言选择服务端持久化——null 表示从未选择（前端据此决定首启弹窗）；换端口/换浏览器/重启都记住。
   cfg.lang = (cfgRaw && typeof cfgRaw.lang === 'string' && UI_LANGS.includes(cfgRaw.lang)) ? cfgRaw.lang : null;
   // R148：首启弹窗是否已展示过（托盘/无痕浏览器打开不再每次弹）
@@ -2232,6 +2241,7 @@ export async function startServer(options = {}) {
       return {
         port, protocol: 'tcp', status: st.status, error: st.error || '',
         creds: credsUse(port), main: port === viewPorts[0],
+        reserved: port === MOBILE_PORT, // R178b：手机 Web 专用固定端口，UI 渲染为只读保留行
       };
     });
     const udpItems = cfg.dht.udpPorts.map((port) => {
@@ -4955,6 +4965,11 @@ export async function startServer(options = {}) {
       // R135：管理入口端口（cfg.ports[0]）不可暂停/删除/强制启用，只能更改为其它端口（action=entry）
       if (cfg.ports[0] === port && action !== 'entry') {
         return send(res, 400, { ok: false, error: 'entry-port-fixed', hint: '管理入口端口不可暂停/删除，只能在「端口」页更改端口号' });
+      }
+      // R178b：手机 Web 专用端口 57577 为固定保留项——不可暂停/删除/改为管理入口。
+      // 与入口端口同一套保护模式；add/resume/force 仍允许（用于被占用后恢复监听）。
+      if (port === MOBILE_PORT && (action === 'pause' || action === 'remove' || action === 'entry')) {
+        return send(res, 400, { ok: false, error: 'mobile-port-fixed', hint: `手机 Web 专用端口 ${MOBILE_PORT} 为固定保留项，不可删除或停用` });
       }
       // R134：管理入口端口修改（移到列表首位并启用）
       if (action === 'entry') {

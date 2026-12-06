@@ -742,9 +742,9 @@ const I18N = {
 'sec.blTitle':'黑名单条目（可逐条撤销）','sec.blByOrigin':'清理该来源…','sec.blPrev':'上一页','sec.blNext':'下一页','sec.blCount':'共 {n} 条','sec.blPickOrigin':'选择要清理的来源…','sec.blNoOrigin':'（无来源）','sec.blKey':'消息键','sec.blReason':'原因','sec.blOrigin':'来源','sec.blHits':'命中','sec.blFirst':'首次','sec.blLast':'最近','sec.blDel':'撤销','sec.blEmpty':'黑名单为空','sec.blWarnDel':'撤销后该消息会重新被接受（重放防护对它失效）。确定撤销 {k}？','sec.blWarnOrigin':'将删除来源「{o}」的全部 {n} 条黑名单记录，这些消息会重新被接受。确定？','sec.blToastDel':'已撤销 {n} 条','sec.blLoadFail':'读取黑名单失败：','sec.blBadKey':'消息键格式非法，无法撤销',
 'modal.ok':'我已保存',
 'tbl.type':'类型','tbl.desc':'说明','tbl.lastUse':'最近使用','tbl.transport':'传输','tbl.lastTest':'最近测试','tbl.range':'范围','tbl.up':'上行','tbl.down':'下行','tbl.sum':'合计','tbl.relayed':'转发','tbl.delivered':'投递','tbl.offline':'离线','tbl.msgId':'消息 ID','tbl.origin':'来源','tbl.fail':'失败','tbl.lastAtTime':'最近时间','tbl.successFail':'成功/失败',
-'st.errDetail':'异常','st.portNotCfg':'端口未配置','st.portListening':'端口监听中','st.portPaused':'端口暂停','st.portError':'端口异常','st.portOk':'端口可用','st.pinned':'指纹固定','st.untrusted':'未信任','st.plaintext':'明文','st.caVerify':'CA 验证','st.autoFallback':'自动兜底','st.addrFromCred':'地址来自凭证','st.manual':'手动','st.entry':'入口','st.plainHttp':'明文 HTTP',
+'st.errDetail':'异常','st.portNotCfg':'端口未配置','st.portListening':'端口监听中','st.portPaused':'端口暂停','st.portError':'端口异常','st.portOk':'端口可用','st.pinned':'指纹固定','st.untrusted':'未信任','st.plaintext':'明文','st.caVerify':'CA 验证','st.autoFallback':'自动兜底','st.addrFromCred':'地址来自凭证','st.manual':'手动','st.entry':'入口','st.mobile':'手机专用','st.plainHttp':'明文 HTTP',
 'btn.change':'更改','btn.pause':'暂停','btn.resume':'启用','btn.force':'强制启用','btn.remove':'删除',
-'ports.entryNote':'管理入口端口（不可暂停/删除，仅可更改）','ports.entryHint':'当前管理入口：{u}——更改后下次访问用新端口；旧端口继续作为普通业务端口监听。',
+'ports.entryNote':'管理入口端口（不可暂停/删除，仅可更改）','ports.mobileNote':'手机 Web 专用端口（固定保留・不可删除/停用・默认开启）','ports.entryHint':'当前管理入口：{u}——更改后下次访问用新端口；旧端口继续作为普通业务端口监听。',
 },
 'en-US': {
 /* R177d: Web tunnel / ACME / inbound probe */
@@ -786,9 +786,9 @@ const I18N = {
 'sec.blTitle':'Blacklist entries (revocable one by one)','sec.blByOrigin':'Clear this origin…','sec.blPrev':'Previous','sec.blNext':'Next','sec.blCount':'{n} entries','sec.blPickOrigin':'Pick an origin to clear…','sec.blNoOrigin':'(no origin)','sec.blKey':'Message key','sec.blReason':'Reason','sec.blOrigin':'Origin','sec.blHits':'Hits','sec.blFirst':'First seen','sec.blLast':'Last seen','sec.blDel':'Revoke','sec.blEmpty':'Blacklist is empty','sec.blWarnDel':'Revoking lets this message be accepted again (replay protection no longer applies to it). Revoke {k}?','sec.blWarnOrigin':'This deletes all {n} blacklist entries from origin "{o}"; those messages will be accepted again. Continue?','sec.blToastDel':'Revoked {n} entries','sec.blLoadFail':'Failed to load blacklist: ','sec.blBadKey':'Malformed message key; cannot revoke',
 'modal.ok':'I have saved',
 'tbl.type':'Type','tbl.desc':'Notes','tbl.lastUse':'Last used','tbl.transport':'Transport','tbl.lastTest':'Last test','tbl.range':'Scope','tbl.up':'Up','tbl.down':'Down','tbl.sum':'Total','tbl.relayed':'Relayed','tbl.delivered':'Delivered','tbl.offline':'Offline','tbl.msgId':'Message ID','tbl.origin':'Origin','tbl.fail':'Failed','tbl.lastAtTime':'Last seen','tbl.successFail':'OK/Fail',
-'st.errDetail':'Error','st.portNotCfg':'Port not configured','st.portListening':'Port listening','st.portPaused':'Port paused','st.portError':'Port error','st.portOk':'Port OK','st.pinned':'Pinned','st.untrusted':'Untrusted','st.plaintext':'Plaintext','st.caVerify':'CA verified','st.autoFallback':'Auto fallback','st.addrFromCred':'Address from credential','st.manual':'Manual','st.entry':'Entry','st.plainHttp':'Plain HTTP',
+'st.errDetail':'Error','st.portNotCfg':'Port not configured','st.portListening':'Port listening','st.portPaused':'Port paused','st.portError':'Port error','st.portOk':'Port OK','st.pinned':'Pinned','st.untrusted':'Untrusted','st.plaintext':'Plaintext','st.caVerify':'CA verified','st.autoFallback':'Auto fallback','st.addrFromCred':'Address from credential','st.manual':'Manual','st.entry':'Entry','st.mobile':'Phone','st.plainHttp':'Plain HTTP',
 'btn.change':'Change','btn.pause':'Pause','btn.resume':'Enable','btn.force':'Force enable','btn.remove':'Delete',
-'ports.entryNote':'Admin entry port (cannot pause/delete; change number only)','ports.entryHint':'Current admin entry: {u} — next visit uses the new port; the old port keeps listening as a normal business port.',
+'ports.entryNote':'Admin entry port (cannot pause/delete; change number only)','ports.mobileNote':'Dedicated phone-web port (reserved; cannot delete or pause; on by default)','ports.entryHint':'Current admin entry: {u} — next visit uses the new port; the old port keeps listening as a normal business port.',
 },
 'zh-TW': {
 'app.tagline':'WArmy專屬伺服器','foot.note':'WArmy專屬伺服器，與 WArmy 主應用分開安裝。資料目錄：','lang.title':'選擇語言 / Choose language','btn.ok':'確定','btn.cancel':'取消','btn.save':'儲存','btn.add':'新增','btn.copy':'複製','btn.close':'關閉','btn.delete':'刪除','btn.generate':'產生憑證','btn.refresh':'重新整理','btn.help':'說明','btn.feedback':'意見回饋',
@@ -2169,7 +2169,11 @@ function renderPorts() {
         : it.status === 'paused' ? `${_t('card.paused')}` // R138：暂停 = 无外框，默认浅色字
           : `<span class="pill bad">${_t('st.errDetail')}</span>`;
       const btns = [];
-      if (it.main) {
+      if (it.reserved) {
+        // R178b：手机 Web 专用端口为固定保留项，不给暂停/删除/改入口按钮；被占用时仍可强制启用
+        if (it.status === 'error' && it.error === 'occupied' && it.protocol === 'tcp') btns.push(`<button class="sm danger" data-pt-act="force" data-port="${it.port}" data-pt-proto="tcp">${_t('btn.force')}</button>`);
+        else if (it.status !== 'listening') btns.push(`<button class="sm good" data-pt-act="resume" data-port="${it.port}" data-pt-proto="${it.protocol}">${_t('btn.resume')}</button>`);
+      } else if (it.main) {
         // R135：管理入口端口不可暂停/删除/强制启用，只能更改端口号
         btns.push(`<input id="ptEntryNew" type="number" min="1" max="65535" step="1" value="${it.port}" style="width:76px" title="新的管理入口端口">`);
         btns.push(`<button class="sm good" id="ptEntrySave">${_t('btn.change')}</button>`);
@@ -2179,7 +2183,7 @@ function renderPorts() {
         if (it.status === 'error' && it.error === 'occupied' && it.protocol === 'tcp') btns.push(`<button class="sm danger" data-pt-act="force" data-port="${it.port}" data-pt-proto="tcp">${_t('btn.force')}</button>`);
         btns.push(`<button class="sm danger" data-pt-act="remove" data-port="${it.port}" data-pt-proto="${it.protocol}">${_t('btn.remove')}</button>`);
       }
-      return `<tr><td><code>${it.port}</code>${it.main ? _t('st.entry') : ''}</td><td>${it.protocol === 'udp' ? '<span class="tag">UDP·DHT</span>' : 'TCP'}</td><td>${stTag}</td><td class="num">${it.creds}</td><td class="muted">${it.status === 'error' && it.error ? esc(it.error) : (it.main ? _t('ports.entryNote') : '')}</td><td><div class="toolbar" style="margin:0">${btns.join('')}</div></td></tr>`;
+      return `<tr><td><code>${it.port}</code>${it.main ? _t('st.entry') : ''}${it.reserved ? `<span class="tag">${_t('st.mobile')}</span>` : ''}</td><td>${it.protocol === 'udp' ? '<span class="tag">UDP·DHT</span>' : 'TCP'}</td><td>${stTag}</td><td class="num">${it.creds}</td><td class="muted">${it.status === 'error' && it.error ? esc(it.error) : (it.reserved ? _t('ports.mobileNote') : (it.main ? _t('ports.entryNote') : ''))}</td><td><div class="toolbar" style="margin:0">${btns.join('')}</div></td></tr>`;
     }).join('') || `<tr><td colspan="6" class="empty">${_t('empty.noPorts')}</td></tr>`);
   $('#ptEntryHint').textContent = P.entryPort
     ? _t('ports.entryHint').replace('{u}', location.protocol + '//127.0.0.1:' + P.entryPort + '/')
