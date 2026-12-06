@@ -744,7 +744,7 @@ const I18N = {
 'tbl.type':'类型','tbl.desc':'说明','tbl.lastUse':'最近使用','tbl.transport':'传输','tbl.lastTest':'最近测试','tbl.range':'范围','tbl.up':'上行','tbl.down':'下行','tbl.sum':'合计','tbl.relayed':'转发','tbl.delivered':'投递','tbl.offline':'离线','tbl.msgId':'消息 ID','tbl.origin':'来源','tbl.fail':'失败','tbl.lastAtTime':'最近时间','tbl.successFail':'成功/失败',
 'st.errDetail':'异常','st.portNotCfg':'端口未配置','st.portListening':'端口监听中','st.portPaused':'端口暂停','st.portError':'端口异常','st.portOk':'端口可用','st.pinned':'指纹固定','st.untrusted':'未信任','st.plaintext':'明文','st.caVerify':'CA 验证','st.autoFallback':'自动兜底','st.addrFromCred':'地址来自凭证','st.manual':'手动','st.entry':'入口','st.mobile':'手机专用','st.plainHttp':'明文 HTTP',
 'btn.change':'更改','btn.pause':'暂停','btn.resume':'启用','btn.force':'强制启用','btn.remove':'删除',
-'ports.entryNote':'管理入口端口（不可暂停/删除，仅可更改）','ports.mobileNote':'手机 Web 专用端口（固定保留・不可删除/停用・默认开启）','ports.entryHint':'当前管理入口：{u}——更改后下次访问用新端口；旧端口继续作为普通业务端口监听。',
+'ports.entryNote':'管理入口端口（不可暂停/删除，仅可更改）','ports.mobileNote':'手机 Web 专用端口（固定保留・不可删除/停用・默认开启・允许 ws:// 明文，无需证书）','ports.entryHint':'当前管理入口：{u}——更改后下次访问用新端口；旧端口继续作为普通业务端口监听。',
 },
 'en-US': {
 /* R177d: Web tunnel / ACME / inbound probe */
@@ -788,7 +788,7 @@ const I18N = {
 'tbl.type':'Type','tbl.desc':'Notes','tbl.lastUse':'Last used','tbl.transport':'Transport','tbl.lastTest':'Last test','tbl.range':'Scope','tbl.up':'Up','tbl.down':'Down','tbl.sum':'Total','tbl.relayed':'Relayed','tbl.delivered':'Delivered','tbl.offline':'Offline','tbl.msgId':'Message ID','tbl.origin':'Origin','tbl.fail':'Failed','tbl.lastAtTime':'Last seen','tbl.successFail':'OK/Fail',
 'st.errDetail':'Error','st.portNotCfg':'Port not configured','st.portListening':'Port listening','st.portPaused':'Port paused','st.portError':'Port error','st.portOk':'Port OK','st.pinned':'Pinned','st.untrusted':'Untrusted','st.plaintext':'Plaintext','st.caVerify':'CA verified','st.autoFallback':'Auto fallback','st.addrFromCred':'Address from credential','st.manual':'Manual','st.entry':'Entry','st.mobile':'Phone','st.plainHttp':'Plain HTTP',
 'btn.change':'Change','btn.pause':'Pause','btn.resume':'Enable','btn.force':'Force enable','btn.remove':'Delete',
-'ports.entryNote':'Admin entry port (cannot pause/delete; change number only)','ports.mobileNote':'Dedicated phone-web port (reserved; cannot delete or pause; on by default)','ports.entryHint':'Current admin entry: {u} — next visit uses the new port; the old port keeps listening as a normal business port.',
+'ports.entryNote':'Admin entry port (cannot pause/delete; change number only)','ports.mobileNote':'Dedicated phone-web port (reserved; cannot delete or pause; on by default; allows plaintext ws://, no certificate needed)','ports.entryHint':'Current admin entry: {u} — next visit uses the new port; the old port keeps listening as a normal business port.',
 },
 'zh-TW': {
 'app.tagline':'WArmy專屬伺服器','foot.note':'WArmy專屬伺服器，與 WArmy 主應用分開安裝。資料目錄：','lang.title':'選擇語言 / Choose language','btn.ok':'確定','btn.cancel':'取消','btn.save':'儲存','btn.add':'新增','btn.copy':'複製','btn.close':'關閉','btn.delete':'刪除','btn.generate':'產生憑證','btn.refresh':'重新整理','btn.help':'說明','btn.feedback':'意見回饋',

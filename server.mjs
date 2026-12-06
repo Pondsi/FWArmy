@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.15';
+export const VERSION = '0.8.16';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -133,6 +133,11 @@ const CRED_DEFAULT_PORT = 59599;
 /** 默认业务监听端口列表（R147：管理入口 8787 + 中继 59599 + 扩网 58588——R142 曾加 TCP 443/62666，用户拍板移除：443 TCP 通常被占且无业务必要，62666 只需 UDP DHT）。 */
 /** R178b 主人拍板：手机 Web / 隧道 peer 专用端口，默认加入、启动自愈、**不可删除/停用/改为入口**。 */
 export const MOBILE_PORT = 57577;
+/** R178c：手机专用端口是否放行非回环明文（ws://）。**只认本地端口 == MOBILE_PORT**，
+ *  不会因 allowPlaintext 或来源而放宽其它端口。显式 mobilePlaintext:false 可关。 */
+export function mobilePlaintextOk(socket, cfg) {
+  return !!(cfg && cfg.tls && cfg.tls.mobilePlaintext !== false && Number(socket && socket.localPort) === MOBILE_PORT);
+}
 const DEFAULT_PORTS = [8787, CRED_DEFAULT_PORT, EXPAND_DEFAULT_PORT, MOBILE_PORT];
 /** R142 的过渡默认（含 TCP 443/62666）：恰等于它的配置自动回退到 3 个默认端口（用户自定义过的端口列表不动）。 */
 const R142_DEFAULT_PORTS = [8787, CRED_DEFAULT_PORT, EXPAND_DEFAULT_PORT, 443, 62666];
@@ -176,6 +181,9 @@ const DEFAULTS = {
    */
   tls: {
     mode: 'self-signed', allowPlaintext: false, certFile: '', keyFile: '', hostnames: [],
+    // R178c 主人拍板：手机浏览器走 ws://（无证书也要能用）。**只对手机专用端口 57577 放行非回环明文**，
+    // 其它端口的 TLS 要求不变。帧本身由手机↔桌面端到端加密，明文传输只暴露元数据；取舍已对外披露。
+    mobilePlaintext: true,
     // ACME 自动证书（R177c）：手机浏览器对 wss:// 的不受信证书是静默失败，
     // 没有"仍然继续"选项，所以 Web 隧道要让普通用户可用就必须有浏览器信任的证书。
     domain: '', altNames: [], email: '', acmeDirectory: ACME_LETSENCRYPT_PROD,
@@ -838,6 +846,7 @@ function normTlsCfg(raw) {
   return {
     mode,
     allowPlaintext: t.allowPlaintext === true,
+    mobilePlaintext: t.mobilePlaintext !== false, // R178c：默认放行手机端口明文；显式 false 才关
     certFile: String(t.certFile || '').slice(0, 500),
     keyFile: String(t.keyFile || '').slice(0, 500),
     hostnames: Array.isArray(t.hostnames) ? t.hostnames.map((x) => String(x).slice(0, 253)).filter(Boolean).slice(0, 16) : d.hostnames,
@@ -2242,6 +2251,7 @@ export async function startServer(options = {}) {
         port, protocol: 'tcp', status: st.status, error: st.error || '',
         creds: credsUse(port), main: port === viewPorts[0],
         reserved: port === MOBILE_PORT, // R178b：手机 Web 专用固定端口，UI 渲染为只读保留行
+        plaintextOk: port === MOBILE_PORT && cfg.tls.mobilePlaintext !== false, // R178c：该端口放行 ws:// 明文
       };
     });
     const udpItems = cfg.dht.udpPorts.map((port) => {
@@ -5662,7 +5672,8 @@ export async function startServer(options = {}) {
       if (req.method === 'GET' && u.pathname === '/api/expand/identify') return handleExpandIdentify(req, res, u.searchParams.get('nonce') || '');
 
       // 明文防线：默认只允许回环明文；其它来源必须 TLS（防止凭据/信封被嗅探）。
-      if (!req.socket.encrypted && !isLoopback(req) && !cfg.tls.allowPlaintext) {
+      // R178c 例外：手机专用端口 57577 默认放行明文（浏览器走 ws://，无证书也要能用），仅限该端口。
+      if (!req.socket.encrypted && !isLoopback(req) && !cfg.tls.allowPlaintext && !mobilePlaintextOk(req.socket, cfg)) {
         return send(res, 426, {
           ok: false, error: 'tls-required',
           tls: { mode: cfg.tls.mode, fingerprint: tlsInfo ? tlsInfo.fingerprint : '' },
@@ -5886,7 +5897,7 @@ export async function startServer(options = {}) {
       if (!isWsUpgrade(req)) return deny();
       // 明文防线与 HTTP 一致：非回环的明文升级一律拒绝
       const loop = String(socket.remoteAddress || '').startsWith('127.') || socket.remoteAddress === '::1' || socket.remoteAddress === '::ffff:127.0.0.1';
-      if (!socket.encrypted && !loop && !cfg.tls.allowPlaintext) return deny();
+      if (!socket.encrypted && !loop && !cfg.tls.allowPlaintext && !mobilePlaintextOk(socket, cfg)) return deny();
       let u;
       try { u = new URL(req.url || '/', 'http://x'); } catch { return deny(); }
       const tid = String(u.searchParams.get('tid') || '');
