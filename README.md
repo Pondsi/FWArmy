@@ -21,7 +21,7 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 - **You host it, you own it.** Run it on an always-on machine at home or on a small cloud server. No third-party relay is involved.
 - **Private by default.** No analytics, telemetry, or accounts. Optional update checks contact GitHub/Gitee, and public-IP detection contacts public lookup endpoints.
 - **Nothing to install.** Release binaries embed their own runtime. No Node.js, administrator rights, or paid certificate is required on Windows, macOS, or Linux.
-- **A public IP is the only requirement.** No domain name and no certificate are needed. FWArmy uses a **self-signed certificate by default** and never obtains a trusted one on its own. To use your own certificate, click **Cert file** then **Key file** (left of the auto-restart toggle) and pick them in the file dialog: the server validates the pair, and on success switches to it and hot-loads it immediately. If validation fails, **nothing changes** and it stays self-signed.
+- **A public IP is the only requirement.** No domain name and no certificate are needed. FWArmy uses a **self-signed certificate by default** and never obtains a trusted one on its own. To use your own certificate, click **Cert file** then **Key file** (left of the auto-restart toggle) and pick them in the file dialog. The server validates the pair and serves it **in addition to** the original certificate on **every** TLS port — admin, relay, expand/F-relay and the phone port. Clients connecting **by hostname** get the new certificate; clients connecting **by IP with a pinned fingerprint keep seeing the original one, byte for byte**. Credentials, tunnel pairings and the instance identity are unaffected, and you can add or remove the certificate at any time without restarting. If validation fails, **nothing changes**.
 - **Encrypted end to end.** WArmy encrypts message payloads on the client. FWArmy only sees opaque ciphertext and never holds the keys.
 - **Explicit trust.** Cross-server forwarding requires configured credentials and pinned TLS fingerprints. Discovery is not authorization.
 - **Honest failure.** Offline recipients, rejected messages, expired credentials, and unavailable update sources are reported clearly.
@@ -34,8 +34,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.19/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.19/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.20/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.20/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -49,7 +49,7 @@ WArmy A ── register / heartbeat / poll ──► FWArmy ◄── relay (que
 
 - **OS:** Windows 10/11 x64, macOS (Intel or Apple Silicon), Linux x64.
 - **Runtime:** none for release binaries.
-- **Network:** one reachable address. A public IP, cloud server, or home network with port forwarding all work.
+- **Network:** a reachable address — a public IP is the intended deployment. **A domain name is not required and neither is a certificate**: the default self-signed certificate plus fingerprint pinning works by IP, and the phone port also accepts plaintext `ws://`.
 - **Optional build tools:** Node.js 24, pinned build dependencies in `package-lock.json`.
 
 ## What it does
@@ -91,7 +91,7 @@ Upgrading from an earlier version migrates a never-customised tunnel config to e
 FWArmy acts as a **frame pump**, not as a reverse proxy:
 
 ```
-desktop ──outbound WSS──► FWArmy ◄──WSS── phone browser
+desktop ──outbound WSS──► FWArmy ◄──ws:// or wss://── phone browser (port 57577)
               (FWArmy blindly relays opaque binary frames both ways)
 ```
 
@@ -108,13 +108,34 @@ Tunnels have their own bounded budget — tunnel count, frame size, per-tunnel a
 
 A frame is capped at 256 KiB by default, so the tunnel is not a file-transfer channel. Use the LAN path for large payloads.
 
-### Browsers need a trusted certificate
+### The phone port: no certificate required
 
-Native clients can pin a self-signed fingerprint. **Browsers cannot** — a `wss://` connection to an untrusted certificate fails silently with no "proceed anyway" prompt. Running a tunnel therefore requires a certificate the browser trusts, which is what ACME mode provides.
+The phone side uses a dedicated port, **57577**. It is added by default, re-inserted at startup if missing, and shown as a read-only reserved row: it cannot be paused, deleted, or made the admin entry, and **force is disabled on it** (force kills whatever holds the port, which on a shared host could be another application).
 
-**Important:** switching to ACME changes the certificate fingerprint, and **every renewal changes it again**. Peers that pinned this server's fingerprint will fail after renewal. If you use ACME, configure peers with domain + system CA verification instead of pinning.
+**Plaintext `ws://` is allowed on 57577 only** (`tls.mobilePlaintext`, default on). Every other port still answers `426 tls-required` for non-loopback plaintext, and plaintext WebSocket upgrades elsewhere are destroyed before the handshake. So the tunnel works **with no certificate at all**:
 
-If you have no domain, a free dynamic-DNS subdomain (for example DuckDNS) with a DNS-01 challenge is enough: it costs nothing and requires no open port.
+```
+ws://<relay-host>:57577/api/tunnel/peer?tid=<tid>
+```
+
+**The bootstrap page must then be served over `http://`.** Browsers block `ws://` from an `https://` page as mixed content — the server allowing it is not enough. If the page is `https://`, the relay must be `wss://` with a certificate the browser trusts.
+
+### Adding a certificate (optional, additive)
+
+Click **Cert file** then **Key file**, left of the auto-restart toggle, and pick them in the file dialog. The server validates the pair (parse, key match, expiry, size, and that it carries a DNS name). On success the certificate is served **in addition to** the original one, on **every** TLS port — admin, relay, expand/F-relay and the phone port:
+
+| How the client connects | Certificate it gets |
+| --- | --- |
+| **By hostname** (TLS SNI matches the added certificate) | the added certificate |
+| **By IP / no SNI** (pinned-fingerprint clients) | the original one, **fingerprint unchanged** |
+
+Credentials, tunnel pairings and the instance identity are unaffected. Selection happens per handshake, so you can add or remove the certificate at any time without restarting and without disturbing established connections. **Remove cert** appears once one is added. A self-signed upload is reported as self-signed — it is not presented as trusted.
+
+The phone port can also be given its **own** certificate (`tls.mobileCertFile` / `tls.mobileKeyFile`), leaving the main certificate untouched.
+
+### About ACME
+
+ACME remains available but is **opt-in**; a domain is not required to run FWArmy. Note that switching the **main** certificate to ACME changes its fingerprint, and **every renewal changes it again**, so peers that pinned it must move to domain + system CA verification. The additive certificate above does **not** have this problem, because the main fingerprint never changes.
 
 ## Update rules
 

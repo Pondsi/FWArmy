@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.19';
+export const VERSION = '0.8.20';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -854,6 +854,10 @@ function normTlsCfg(raw) {
     // 目的：手机侧要受信证书，而 59599/58588 的自签指纹被内置 pin 固定，不能一起换。
     mobileCertFile: String(t.mobileCertFile || '').slice(0, 500),
     mobileKeyFile: String(t.mobileKeyFile || '').slice(0, 500),
+    // R182：**附加证书**（与主证书并存，按 SNI 域名命中时提供）。
+    // 主证书/主指纹**永不因添加证书而改变** ⇒ 已 pin 的中继/扩网/F中继对端与配对全部不受影响。
+    addedCertFile: String(t.addedCertFile || '').slice(0, 500),
+    addedKeyFile: String(t.addedKeyFile || '').slice(0, 500),
     hostnames: Array.isArray(t.hostnames) ? t.hostnames.map((x) => String(x).slice(0, 253)).filter(Boolean).slice(0, 16) : d.hostnames,
     domain: String(t.domain || '').trim().toLowerCase().slice(0, 253),
     altNames: Array.isArray(t.altNames) ? t.altNames.map((x) => String(x).trim().toLowerCase().slice(0, 253)).filter(Boolean).slice(0, 8) : [],
@@ -1847,6 +1851,9 @@ export async function startServer(options = {}) {
   // R179（C1-a）：手机端口独立证书。null＝未配置或加载失败（回落主证书，并如实记录原因）。
   let mobileTlsInfo = null;
   let mobileTlsError = '';
+  // R182：附加证书（SNI 命中时用）。null＝未添加或加载失败；**主证书与主指纹不受它影响**。
+  let addedTlsInfo = null;
+  let addedTlsError = '';
   let expandDirty = false;
   let expandTimer = null;
   let expandCredIndex = new Map();
@@ -1998,6 +2005,21 @@ export async function startServer(options = {}) {
       error: mobileTlsError,
     };
   }
+  /** R182：附加证书状态（与主证书并存，按 SNI 域名命中）。主指纹永不因它改变。 */
+  function addedCertView() {
+    const configured = !!(String(cfg.tls.addedCertFile || '').trim() || String(cfg.tls.addedKeyFile || '').trim());
+    return {
+      configured,
+      active: !!addedTlsInfo,
+      fingerprint: addedTlsInfo ? addedTlsInfo.fingerprint : '',
+      notAfter: addedTlsInfo ? addedTlsInfo.notAfter : '',
+      names: addedTlsInfo ? [...addedTlsInfo.names] : [],
+      selfSigned: addedTlsInfo ? addedTlsInfo.selfSigned : false,
+      error: addedTlsError,
+      // 明确告诉使用者：附加证书不替换主证书，pin 客户端不受影响
+      replacesMainCert: false,
+    };
+  }
   function tlsPublicView(includePath = true) {
     return tlsInfo ? {
       mode: cfg.tls.mode, secure: true, fingerprint: tlsInfo.fingerprint,
@@ -2005,10 +2027,12 @@ export async function startServer(options = {}) {
       allowPlaintext: !!cfg.tls.allowPlaintext,
       notAfter: tlsInfo.notAfter,
       mobileCert: mobileCertView(includePath),
+      addedCert: addedCertView(),
     } : {
       mode: 'off', secure: false, fingerprint: '', keyEncrypted: false,
       allowPlaintext: true, notAfter: '',
       mobileCert: mobileCertView(includePath),
+      addedCert: addedCertView(),
     };
   }
   function expandView() {
@@ -2961,6 +2985,63 @@ export async function startServer(options = {}) {
       return null;
     }
   }
+  /**
+   * R182：加载**附加证书**（与主证书并存，按 TLS SNI 域名命中时提供）。
+   * 关键不变式：**绝不改动 tlsInfo / 主指纹** ⇒ 已 pin 的中继、扩网、F中继对端与隧道配对全部不受影响。
+   * 客户端按域名访问 → 用附加证书；按 IP 访问（无 SNI）→ 仍用原证书。
+   * 因此"添加/移除证书"只是**每次握手时选哪个上下文**：随时可切、对已建立连接零影响、用户无感。
+   */
+  function loadAddedTls() {
+    addedTlsInfo = null; addedTlsError = '';
+    const cf = String(cfg.tls.addedCertFile || '').trim(), kf = String(cfg.tls.addedKeyFile || '').trim();
+    if (!cf && !kf) return null;
+    if (!cf || !kf) { addedTlsError = 'cert-and-key-required'; log('WARN', '[tls] 附加证书未生效：addedCertFile 与 addedKeyFile 必须同时配置'); return null; }
+    if (cfg.tls.mode === 'off') { addedTlsError = 'tls-mode-off'; return null; }
+    try {
+      const certPath = path.resolve(cf);
+      const certPem = fs.readFileSync(certPath, 'utf8');
+      const keyPem = readKeyPem(path.resolve(kf));
+      const ctx = tls.createSecureContext({ cert: certPem, key: keyPem });
+      const x = new crypto.X509Certificate(certPem);
+      if (new Date(x.validTo).getTime() <= Date.now()) throw new Error('cert-expired');
+      const names = new Set();
+      for (const m of String(x.subjectAltName || '').matchAll(/DNS:([^,\s]+)/gi)) names.add(m[1].toLowerCase());
+      if (!names.size) { const cn = /CN=([^,]+)/.exec(String(x.subject || '')); if (cn) names.add(cn[1].trim().toLowerCase()); }
+      if (!names.size) throw new Error('cert-has-no-dns-name');
+      addedTlsInfo = {
+        certPem, keyPem, certPath, ctx, names,
+        fingerprint: crypto.createHash('sha256').update(x.raw).digest('hex'),
+        notAfter: x.validTo, selfSigned: x.issuer === x.subject,
+        subjectAltName: String(x.subjectAltName || ''),
+      };
+      log('INFO', `[tls] 附加证书已启用（指纹 ${addedTlsInfo.fingerprint.slice(0, 16)}…，域名 ${[...names].join(', ')}）；主证书与主指纹不变，已 pin 的对端不受影响`);
+      return addedTlsInfo;
+    } catch (e) {
+      addedTlsError = String((e && e.message) || e).slice(0, 200);
+      log('WARN', `[tls] 附加证书加载失败，仅用原证书（不影响任何既有连接）：${addedTlsError}`);
+      return null;
+    }
+  }
+  // R182 一次性迁移：0.8.19 的「添加证书」把上传证书写成了**主证书**（user-cert），会改主指纹。
+  // 0.8.20 改为附加式，这里把那种配置迁回"原自签为主 + 附加证书按域名提供"，主指纹恢复原值。
+  // 判据严格：mode=user-cert 且 certFile/keyFile **恰为上传端点写出的那两个文件** ⇒ 才认定是上传产生的；
+  // **用户手工配置的 user-cert 一律不动**。标记持久化，避免重复迁移。
+  if (!cfg.tlsAddedCertMigrated && cfg.tls.mode === 'user-cert'
+    && path.resolve(cfg.tls.certFile || '') === path.join(TLS_DIR, 'user-cert.pem')
+    && path.resolve(cfg.tls.keyFile || '') === path.join(TLS_DIR, 'user-key.pem')
+    && fs.existsSync(path.join(TLS_DIR, 'user-cert.pem')) && fs.existsSync(path.join(TLS_DIR, 'user-key.pem'))) {
+    try {
+      fs.renameSync(path.join(TLS_DIR, 'user-cert.pem'), path.join(TLS_DIR, 'added-cert.pem'));
+      fs.renameSync(path.join(TLS_DIR, 'user-key.pem'), path.join(TLS_DIR, 'added-key.pem'));
+      cfg.tls = normTlsCfg({ ...cfg.tls, mode: 'self-signed', certFile: '', keyFile: '',
+        addedCertFile: path.join(TLS_DIR, 'added-cert.pem'), addedKeyFile: path.join(TLS_DIR, 'added-key.pem') });
+      cfg.tlsAddedCertMigrated = true;
+      if (saveCfg()) log('INFO', '[tls] 已把 0.8.19 上传的主证书迁移为附加证书；主证书回到原自签，主指纹恢复，已 pin 的对端不再受影响');
+      else log('WARN', '[tls] 附加证书迁移后落盘失败（本次运行仍按迁移后配置）');
+    } catch (e) {
+      log('WARN', '[tls] 附加证书迁移失败，保持原配置：' + String((e && e.message) || e).slice(0, 140));
+    }
+  }
   try {
     tlsInfo = loadOrCreateTls();
   } catch (e) {
@@ -2970,6 +3051,7 @@ export async function startServer(options = {}) {
   if (tlsInfo) log('INFO', `TLS：${cfg.tls.mode} 已启用，证书指纹 sha256:${tlsInfo.fingerprint}`);
   else log('WARN', 'TLS：已按配置关闭（仅回环/VPN 场景可接受）');
   loadMobileTls();
+  loadAddedTls();
 
   function credStat(c) {
     let s = stats.credentials[c.id];
@@ -5423,9 +5505,10 @@ export async function startServer(options = {}) {
       return send(res, 200, { ok: true, tls: tlsPublicView(), restartRequired: true });
     }
     /**
-     * R181：管理页「添加证书」——上传证书 + 私钥，**服务端自行验证**：
-     *   通过 ⇒ 落盘（私钥加密）+ 自动切到 user-cert 模式 + **热加载立即生效**；
-     *   不通过 ⇒ **一个字节都不改**，维持原模式（默认自签）。
+     * R181/R182：管理页「添加证书」——上传证书 + 私钥，**服务端自行验证**：
+     *   通过 ⇒ 落盘（私钥加密）+ 作为**附加证书**按 SNI 域名在**所有 TLS 端口**提供（中继/扩网/F中继/手机/管理页）；
+     *   不通过 ⇒ **一个字节都不改**。
+     * **主证书与主指纹永不改变** ⇒ 已 pin 的对端、隧道配对、凭据全部不受影响；随时可添加/移除，用户无感。
      * 产品定位：**只要求公网 IP，不要求域名、不要求证书**；默认自签，受信证书是用户显式添加的可选增强。
      */
     if (req.method === 'POST' && p === '/api/admin/tls-upload') {
@@ -5440,7 +5523,12 @@ export async function startServer(options = {}) {
       try { tls.createSecureContext({ cert: certPem, key: keyPem }); }
       catch (e) { return send(res, 400, { ok: false, error: 'bad-key-or-mismatch', hint: '私钥无法解析，或与证书不配对：' + String((e && e.message) || e).slice(0, 100) }); }
       if (new Date(x.validTo).getTime() <= Date.now()) return send(res, 400, { ok: false, error: 'cert-expired', notAfter: x.validTo });
-      const certOut = path.join(TLS_DIR, 'user-cert.pem'), keyOut = path.join(TLS_DIR, 'user-key.pem');
+      // R182：附加证书按 **SNI 域名**命中，必须含 DNS 名称；只有 IP 的证书无法经 SNI 提供。
+      const names = new Set();
+      for (const m of String(x.subjectAltName || '').matchAll(/DNS:([^,\s]+)/gi)) names.add(m[1].toLowerCase());
+      if (!names.size) { const cn = /CN=([^,]+)/.exec(String(x.subject || '')); if (cn) names.add(cn[1].trim().toLowerCase()); }
+      if (!names.size) return send(res, 400, { ok: false, error: 'cert-has-no-dns-name', hint: '附加证书按域名（SNI）命中，需要证书含 DNS 名称。若证书只有 IP，请改用「手机端口独立证书」或 user-cert 模式。' });
+      const certOut = path.join(TLS_DIR, 'added-cert.pem'), keyOut = path.join(TLS_DIR, 'added-key.pem');
       try {
         fs.mkdirSync(TLS_DIR, { recursive: true });
         fs.writeFileSync(certOut, certPem, { mode: 0o600 });
@@ -5448,31 +5536,37 @@ export async function startServer(options = {}) {
         fs.writeFileSync(keyOut, secret.seal(keyPem, 'tls.key'), { mode: 0o600 });
       } catch (e) { return send(res, 500, { ok: false, error: 'persist-failed', hint: String((e && e.message) || e).slice(0, 120) }); }
       const prevTls = cfg.tls;
-      cfg.tls = normTlsCfg({ ...cfg.tls, mode: 'user-cert', certFile: certOut, keyFile: keyOut });
+      const mainFpBefore = tlsInfo ? tlsInfo.fingerprint : '';
+      // **只设附加证书字段，绝不改 mode / certFile / keyFile / tlsInfo** ⇒ 主证书与主指纹不变，
+      // 已 pin 的中继/扩网/F中继对端、隧道配对、凭据全部不受影响。
+      cfg.tls = normTlsCfg({ ...cfg.tls, addedCertFile: certOut, addedKeyFile: keyOut });
       if (!saveCfg()) { cfg.tls = prevTls; return send(res, 500, { ok: false, error: 'persist-failed' }); }
-      // 切到 user-cert 后停掉 ACME 续期定时器，否则续期会把用户上传的证书覆盖回去
-      try { if (acmeManager) acmeManager.stopScheduler(); } catch { /* noop */ }
-      const fingerprint = crypto.createHash('sha256').update(x.raw).digest('hex');
-      let hot = false;
-      try {
-        if (httpsSrvRef && httpsSrvRef.setSecureContext) {
-          httpsSrvRef.setSecureContext({ key: keyPem, cert: certPem, minVersion: 'TLSv1.2', ticketKeys, sessionTimeout: 3600 });
-          hot = true;
-        }
-      } catch (e) { log('WARN', '[tls] 上传证书热加载失败，重启后生效：' + String((e && e.message) || e).slice(0, 120)); }
-      if (hot) tlsInfo = { certPem, keyPem, certPath: certOut, fingerprint, notAfter: x.validTo };
+      loadAddedTls(); // 每次握手才选上下文 ⇒ 立即生效，无需重启、无需 setSecureContext
+      if (!addedTlsInfo) { cfg.tls = prevTls; saveCfg(); return send(res, 500, { ok: false, error: 'activate-failed', hint: addedTlsError }); }
       const selfSigned = x.issuer === x.subject;
       const warnings = [];
       if (selfSigned) warnings.push('self-signed-not-ca-trusted');
       if (new Date(x.validTo).getTime() - Date.now() < 30 * 86400000) warnings.push('expires-within-30-days');
-      log('WARN', `[tls] 已启用用户上传证书（指纹 ${fingerprint.slice(0, 16)}…，${selfSigned ? '自签' : '非自签'}，有效期至 ${new Date(x.validTo).toISOString()}）。`
-        + '本机指纹已改变：已固定旧指纹（pin）的对端会失联，需改用「域名/IP + 系统 CA 校验（verify）」或重新固定新指纹。');
+      log('INFO', `[tls] 已添加附加证书（指纹 ${addedTlsInfo.fingerprint.slice(0, 16)}…，域名 ${[...names].join(', ')}）。`
+        + `主指纹 ${mainFpBefore.slice(0, 16)}… 未变，已 pin 的对端与配对不受影响。`);
       return send(res, 200, {
-        ok: true, tls: tlsPublicView(), fingerprint, notAfter: x.validTo, selfSigned,
-        subjectAltName: String(x.subjectAltName || ''), warnings,
-        restartRequired: !hot,
-        hint: '证书已生效。本机 TLS 指纹已改变：已固定旧指纹的对端需重新固定或改用 verify 模式。',
+        ok: true, tls: tlsPublicView(), addedCert: addedCertView(),
+        fingerprint: addedTlsInfo.fingerprint, notAfter: x.validTo, selfSigned,
+        names: [...names], subjectAltName: String(x.subjectAltName || ''), warnings,
+        mainFingerprint: mainFpBefore, mainFingerprintUnchanged: true,
+        restartRequired: false,
+        hint: '附加证书已生效：按域名访问（中继/扩网/F中继/手机浏览器/管理页）用新证书；按 IP + 固定指纹访问仍用原证书，既有配对与凭据不受影响。可随时移除。',
       });
+    }
+    // R182：移除附加证书 ⇒ 回到"只有自签"。同样每次握手选上下文，随时可切、对既有连接零影响。
+    if (req.method === 'POST' && p === '/api/admin/tls-remove-added') {
+      const prevTls = cfg.tls;
+      cfg.tls = normTlsCfg({ ...cfg.tls, addedCertFile: '', addedKeyFile: '' });
+      if (!saveCfg()) { cfg.tls = prevTls; return send(res, 500, { ok: false, error: 'persist-failed' }); }
+      loadAddedTls();
+      for (const f of ['added-cert.pem', 'added-key.pem']) { try { fs.rmSync(path.join(TLS_DIR, f), { force: true }); } catch { /* noop */ } }
+      log('INFO', '[tls] 已移除附加证书，回到仅原证书；主指纹未变，既有配对与凭据不受影响');
+      return send(res, 200, { ok: true, tls: tlsPublicView(), addedCert: addedCertView(), restartRequired: false });
     }
     if (req.method === 'GET' && p === '/api/admin/credentials') {
       const page = adminPage(u);
@@ -6017,14 +6111,24 @@ export async function startServer(options = {}) {
   }
   const httpSrv = http.createServer(requestListener);
   const tlsOpts = { minVersion: 'TLSv1.2', handshakeTimeout: 10_000, ticketKeys, sessionTimeout: 3600 };
+  // R182：SNI 分流——域名命中附加证书时用附加证书，否则用该 server 的**默认证书**。
+  // 默认上下文永远是原证书 ⇒ 按 IP + 指纹固定（pin）的中继/扩网/F中继客户端看到的指纹一字不变。
+  // 每次握手才选上下文 ⇒ 添加/移除证书随时可做，对已建立的连接零影响。
+  const sniCallback = (servername, cb) => {
+    try {
+      const n = String(servername || '').toLowerCase();
+      if (addedTlsInfo && n && addedTlsInfo.names.has(n)) return cb(null, addedTlsInfo.ctx);
+    } catch { /* 落到默认证书 */ }
+    cb(null);
+  };
   const httpsSrv = tlsInfo
-    ? https.createServer({ key: tlsInfo.keyPem, cert: tlsInfo.certPem, ...tlsOpts }, requestListener)
+    ? https.createServer({ key: tlsInfo.keyPem, cert: tlsInfo.certPem, SNICallback: sniCallback, ...tlsOpts }, requestListener)
     : null;
   // R179（C1-a）：手机端口可以用**另一张证书**。全端口共用一个 httpsSrv 时做不到"只给 57577 换受信证书"，
   // 而换主证书会同时换掉所有端口，打断出厂内置 pin（BUILTIN_EXPAND_PEERS 硬编码 dht2/dht 的 :58588 指纹）。
   // 这里为手机端口单建一个 TLS server，其它端口一律仍走 httpsSrv ⇒ 主证书指纹不变。
   const httpsSrvMobile = mobileTlsInfo
-    ? https.createServer({ key: mobileTlsInfo.keyPem, cert: mobileTlsInfo.certPem, ...tlsOpts }, requestListener)
+    ? https.createServer({ key: mobileTlsInfo.keyPem, cert: mobileTlsInfo.certPem, SNICallback: sniCallback, ...tlsOpts }, requestListener)
     : null;
   // R135f：keep-alive 超时调大（Node 默认 5s 与管理页 5s 轮询撞车 → 连接刚被关闭就被复用 → ECONNRESET → 管理页「端口读取失败: Failed to fetch」）
   for (const s of [httpSrv, httpsSrv, httpsSrvMobile]) {
