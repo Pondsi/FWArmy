@@ -34,8 +34,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.21/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.21/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.22/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.22/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -122,16 +122,20 @@ ws://<relay-host>:57577/api/tunnel/peer?tid=<tid>
 
 ### Adding a certificate (optional, additive)
 
-Click **Cert file** then **Key file**, left of the auto-restart toggle, and pick them in the file dialog. The server validates the pair (parse, key match, expiry, size, and that it carries a DNS name). On success the certificate is served **in addition to** the original one, on **every** TLS port — admin, relay, expand/F-relay and the phone port:
+Click **Cert file** then **Key file**, left of the auto-restart toggle, and pick them in the file dialog. The server validates the pair (parse, key match, expiry, size, and that it carries a DNS name). On success the certificate is served **in addition to** the original one, **by default on the phone port 57577 only**:
 
-| How the client connects | Certificate it gets |
+| How the client connects to an enabled port | Certificate it gets |
 | --- | --- |
 | **By hostname** (TLS SNI matches the added certificate) | the added certificate |
-| **By IP / no SNI** (pinned-fingerprint clients) | the original one, **fingerprint unchanged** |
+| **By IP / no SNI** | the original one, **fingerprint unchanged** |
+
+**Why only the phone port by default.** Browsers and native clients both connect by hostname and send the same SNI, so the server cannot tell them apart. The phone port's clients are browsers, which do not pin fingerprints, so changing the certificate there is safe. **Relay (59599) and expand/F-relay (58588) clients pin by hostname** — the built-in peers are hostnames such as `dht2.numumu.com` — so serving them a different certificate causes `tls-fingerprint-mismatch`. Those ports are therefore left alone.
+
+To use the added certificate on other ports, set `tls.addedCertPorts` explicitly. The server then **warns** that hostname-pinned peers on those ports will fail verification and must re-pin or switch to `verify` (hostname + system CA). **That step cannot be invisible to existing pinned clients**: a pin is the client's trust anchor, and a server cannot rotate it unilaterally.
 
 Credentials, tunnel pairings and the instance identity are unaffected. Selection happens per handshake, so you can add or remove the certificate at any time without restarting and without disturbing established connections. **Remove cert** appears once one is added. A self-signed upload is reported as self-signed — it is not presented as trusted.
 
-**Wildcard certificates are supported** (`*.example.com`): per RFC 6125 they match **exactly one label** — `a.example.com` matches, while `a.b.example.com` and the bare `example.com` do not and fall back to the original certificate.
+**Wildcard certificates are supported** (`*.example.com`): per RFC 6125 they match **exactly one label** — `a.example.com` matches, `a.b.example.com` does not. Whether the bare domain matches depends on whether the certificate also carries it as an exact name.
 
 The phone port can also be given its **own** certificate (`tls.mobileCertFile` / `tls.mobileKeyFile`), leaving the main certificate untouched.
 

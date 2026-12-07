@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.21';
+export const VERSION = '0.8.22';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -858,6 +858,16 @@ function normTlsCfg(raw) {
     // 主证书/主指纹**永不因添加证书而改变** ⇒ 已 pin 的中继/扩网/F中继对端与配对全部不受影响。
     addedCertFile: String(t.addedCertFile || '').slice(0, 500),
     addedKeyFile: String(t.addedKeyFile || '').slice(0, 500),
+    // R184：**附加证书只在指定端口提供，默认只有手机端口 57577**。
+    // 原因（实测教训）：浏览器与 native pin 客户端**都按域名连、都发同一个 SNI**，无法区分。
+    // 手机端口的客户端是浏览器（不 pin）⇒ 换证书安全；
+    // 中继 59599 / 扩网 58588 的客户端**按域名 pin**（内置对端 host=dht2.numumu.com）⇒
+    // 给它们换证书会直接 tls-fingerprint-mismatch。故默认不动这两个端口。
+    addedCertPorts: (() => {
+      const raw = Array.isArray(t.addedCertPorts) ? t.addedCertPorts : [MOBILE_PORT];
+      const out = [...new Set(raw.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x >= 1 && x <= 65535))];
+      return out.length ? out.slice(0, 16) : [MOBILE_PORT];
+    })(),
     hostnames: Array.isArray(t.hostnames) ? t.hostnames.map((x) => String(x).slice(0, 253)).filter(Boolean).slice(0, 16) : d.hostnames,
     domain: String(t.domain || '').trim().toLowerCase().slice(0, 253),
     altNames: Array.isArray(t.altNames) ? t.altNames.map((x) => String(x).trim().toLowerCase().slice(0, 253)).filter(Boolean).slice(0, 8) : [],
@@ -2016,6 +2026,8 @@ export async function startServer(options = {}) {
       names: addedTlsInfo ? [...addedTlsInfo.names, ...[...addedTlsInfo.wildcards].map((w) => '*.' + w)] : [],
       selfSigned: addedTlsInfo ? addedTlsInfo.selfSigned : false,
       error: addedTlsError,
+      // 附加证书**只在这些端口**提供；默认只有手机端口（浏览器不 pin，换证书安全）
+      ports: Array.isArray(cfg.tls.addedCertPorts) ? cfg.tls.addedCertPorts : [MOBILE_PORT],
       // 明确告诉使用者：附加证书不替换主证书，pin 客户端不受影响
       replacesMainCert: false,
     };
@@ -5563,15 +5575,23 @@ export async function startServer(options = {}) {
       const warnings = [];
       if (selfSigned) warnings.push('self-signed-not-ca-trusted');
       if (new Date(x.validTo).getTime() - Date.now() < 30 * 86400000) warnings.push('expires-within-30-days');
-      log('INFO', `[tls] 已添加附加证书（指纹 ${addedTlsInfo.fingerprint.slice(0, 16)}…，域名 ${[...names].join(', ')}）。`
-        + `主指纹 ${mainFpBefore.slice(0, 16)}… 未变，已 pin 的对端与配对不受影响。`);
+      const ports = Array.isArray(cfg.tls.addedCertPorts) ? cfg.tls.addedCertPorts : [MOBILE_PORT];
+      const risky = ports.filter((p) => p !== MOBILE_PORT);
+      if (risky.length) warnings.push('non-phone-ports-break-hostname-pins:' + risky.join(','));
+      log('INFO', `[tls] 已添加附加证书（指纹 ${addedTlsInfo.fingerprint.slice(0, 16)}…，域名 ${[...names].join(', ')}，端口 ${ports.join(',')}）。`
+        + `主指纹 ${mainFpBefore.slice(0, 16)}… 未变。`
+        + (risky.length ? `⚠ 端口 ${risky.join(',')} 上按域名 pin 的对端会因证书变化而校验失败，需重新固定或改用 verify。` : '仅手机端口启用，按域名 pin 的中继/扩网对端不受影响。'));
       return send(res, 200, {
         ok: true, tls: tlsPublicView(), addedCert: addedCertView(),
         fingerprint: addedTlsInfo.fingerprint, notAfter: x.validTo, selfSigned,
         names: [...names], subjectAltName: String(x.subjectAltName || ''), warnings,
+        ports,
         mainFingerprint: mainFpBefore, mainFingerprintUnchanged: true,
         restartRequired: false,
-        hint: '附加证书已生效：按域名访问（中继/扩网/F中继/手机浏览器/管理页）用新证书；按 IP + 固定指纹访问仍用原证书，既有配对与凭据不受影响。可随时移除。',
+        hint: `附加证书已生效，仅在端口 ${ports.join(',')} 上按域名（SNI）提供；其它端口仍用原证书。`
+          + (risky.length
+            ? `⚠ 端口 ${risky.join(',')} 的客户端若按域名固定指纹（pin），会校验失败，需重新固定或改用 verify 模式。`
+            : '手机端口的客户端是浏览器（不 pin），既有配对与凭据不受影响。可随时移除。'),
       });
     }
     // R182：移除附加证书 ⇒ 回到"只有自签"。同样每次握手选上下文，随时可切、对既有连接零影响。
@@ -6138,6 +6158,12 @@ export async function startServer(options = {}) {
     cb(null);
   };
   const httpsSrv = tlsInfo
+    ? https.createServer({ key: tlsInfo.keyPem, cert: tlsInfo.certPem, ...tlsOpts }, requestListener)
+    : null;
+  // R184：**只有 addedCertPorts 里的端口**才路由到这个 server。它默认仍用主证书，
+  // 仅当 SNI 命中附加证书名称时才换成附加证书 ⇒ 未启用的端口（中继/扩网）永远拿主证书，
+  // 按域名 pin 的既有对端不受影响。回调每次握手读 addedTlsInfo ⇒ 增删即时生效、无需重启。
+  const httpsSrvAdded = tlsInfo
     ? https.createServer({ key: tlsInfo.keyPem, cert: tlsInfo.certPem, SNICallback: sniCallback, ...tlsOpts }, requestListener)
     : null;
   // R179（C1-a）：手机端口可以用**另一张证书**。全端口共用一个 httpsSrv 时做不到"只给 57577 换受信证书"，
@@ -6147,7 +6173,7 @@ export async function startServer(options = {}) {
     ? https.createServer({ key: mobileTlsInfo.keyPem, cert: mobileTlsInfo.certPem, SNICallback: sniCallback, ...tlsOpts }, requestListener)
     : null;
   // R135f：keep-alive 超时调大（Node 默认 5s 与管理页 5s 轮询撞车 → 连接刚被关闭就被复用 → ECONNRESET → 管理页「端口读取失败: Failed to fetch」）
-  for (const s of [httpSrv, httpsSrv, httpsSrvMobile]) {
+  for (const s of [httpSrv, httpsSrv, httpsSrvAdded, httpsSrvMobile]) {
     if (!s) continue;
     s.keepAliveTimeout = 30_000;
     s.headersTimeout = 31_000;
@@ -6203,7 +6229,7 @@ export async function startServer(options = {}) {
   function writeHandshakeOk(socket, req) {
     try { writeHandshake(socket, req); socket.__wsHandshaked = true; return true; } catch { return false; }
   }
-  for (const s of [httpSrv, httpsSrv, httpsSrvMobile]) {
+  for (const s of [httpSrv, httpsSrv, httpsSrvAdded, httpsSrvMobile]) {
     if (!s) continue;
     s.on('upgrade', (req, socket, head) => {
       // 隧道不需要预读数据；若有前置字节直接丢弃（帧泵从握手后第一帧开始）
@@ -6229,8 +6255,9 @@ export async function startServer(options = {}) {
         if (!buf || !buf.length) { socket.destroy(); return; }
         socket.pause();
         socket.unshift(buf);
-        // R179：手机端口若配了独立证书就走它自己的 TLS server，其它端口一律走主证书。
-        const tlsSrv = port === MOBILE_PORT && httpsSrvMobile ? httpsSrvMobile : httpsSrv;
+        // R179/R184：先按端口决定附加证书是否启用，再考虑手机端口独立证书，最后主证书。
+        const addedOn = addedTlsInfo && httpsSrvAdded && (cfg.tls.addedCertPorts || []).includes(port);
+        const tlsSrv = addedOn ? httpsSrvAdded : (port === MOBILE_PORT && httpsSrvMobile ? httpsSrvMobile : httpsSrv);
         const target = buf[0] === 0x16 && tlsSrv ? tlsSrv : httpSrv;
         target.emit('connection', socket);
         process.nextTick(() => { try { socket.resume(); } catch { /* noop */ } });
@@ -6521,9 +6548,11 @@ export async function startServer(options = {}) {
     try { httpSrv.close(); } catch { /* noop */ }
     try { if (httpsSrv) httpsSrv.close(); } catch { /* noop */ }
     try { if (httpsSrvMobile) httpsSrvMobile.close(); } catch { /* noop */ }
+    try { if (httpsSrvAdded) httpsSrvAdded.close(); } catch { /* noop */ }
     try { httpSrv.closeAllConnections && httpSrv.closeAllConnections(); } catch { /* noop */ }
     try { if (httpsSrv && httpsSrv.closeAllConnections) httpsSrv.closeAllConnections(); } catch { /* noop */ }
     try { if (httpsSrvMobile && httpsSrvMobile.closeAllConnections) httpsSrvMobile.closeAllConnections(); } catch { /* noop */ }
+    try { if (httpsSrvAdded && httpsSrvAdded.closeAllConnections) httpsSrvAdded.closeAllConnections(); } catch { /* noop */ }
     await Promise.all([...portStates.values()].map((st) => new Promise((resolve) => {
       const fin = () => resolve();
       if (st.srv) { try { st.srv.close(fin); } catch { fin(); } } else fin();
