@@ -161,16 +161,18 @@ for (const shot of SCREENSHOTS) {
 }
 // R132：把解压后的文件夹图标设为 logo（Windows 要求 desktop.ini 带 hidden+system 属性，脚本一次性完成）
 if (process.platform === 'win32') {
+  // R187：生成的 .bat **必须纯 ASCII**。cmd.exe 按 OEM 码页读 .bat，无 BOM 的 UTF-8 中文
+  // 会变乱码；在双字节 OEM 码页（如 CP936）下还可能吞掉行尾/下一行，破坏后续命令。
   const sfib = [
     '@echo off',
-    'rem 把当前文件夹图标设为 FWArmy logo（Windows 要求 desktop.ini 带 hidden+system 属性，本脚本一次性完成）',
+    'rem Set this folder icon to the FWArmy logo (Windows needs desktop.ini marked hidden+system).',
     'setlocal',
     'set "DIR=%~dp0"',
     '> "%DIR%desktop.ini" echo [.ShellClassInfo]',
     '>>"%DIR%desktop.ini" echo IconResource=%DIR%assets\\fwarmy.ico,0',
     'attrib +s +h "%DIR%desktop.ini"',
     'attrib +s "%DIR%"',
-    'echo 完成：文件夹图标已设为 FWArmy logo（刷新资源管理器查看）',
+    'echo Done: folder icon set to the FWArmy logo (refresh Explorer to see it).',
     'pause',
     '',
   ].join('\r\n');

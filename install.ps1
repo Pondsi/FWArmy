@@ -1,17 +1,17 @@
 # FWArmy installer for Windows x64 (no code-signing certificate required)
 #
-#   irm https://github.com/Pondsi/FWArmy/releases/download/v0.8.24/install.ps1 | iex
+#   irm https://github.com/Pondsi/FWArmy/releases/download/v0.8.25/install.ps1 | iex
 #
 # Downloads the single-file zip, verifies SHA256SUMS, extracts to %LOCALAPPDATA%\FWArmy,
 # and creates a Start Menu shortcut. No admin rights, no auto-start, and never deletes data\.
 #
 # Environment variables:
-#   FWARMY_VERSION        override version (default 0.8.24)
+#   FWARMY_VERSION        override version (default 0.8.25)
 #   FWARMY_BASE           override download base (a URL or a local directory; for tests)
 #   FWARMY_SKIP_SHORTCUT  set to 1 to skip the Start Menu shortcut (for tests)
 $ErrorActionPreference = 'Stop'
 
-$Version = if ($env:FWARMY_VERSION) { $env:FWARMY_VERSION } else { '0.8.24' }
+$Version = if ($env:FWARMY_VERSION) { $env:FWARMY_VERSION } else { '0.8.25' }
 $Repo = if ($env:FWARMY_REPO) { $env:FWARMY_REPO } else { 'Pondsi/FWArmy' }
 $Base = if ($env:FWARMY_BASE) { $env:FWARMY_BASE } else { "https://github.com/$Repo/releases/download/v$Version" }
 $Asset = "FWArmy-$Version-win-x64.zip"
@@ -87,9 +87,31 @@ try {
     }
   }
 
-  # GUI 子系统 exe（R143 起）：Start-Process -Wait 拿退出码——pwsh 下直接 & 调用 GUI 程序行为不可靠
-  $pSmoke = Start-Process -FilePath (Join-Path $InstallDir 'FWArmy.exe') -ArgumentList '--version' -Wait -PassThru
-  if ($pSmoke.ExitCode -ne 0) { Fail 'installed binary cannot run (Smart App Control may have blocked it)' }
+  # GUI subsystem exe (since R143): use Start-Process -Wait to get the exit code.
+  # R187: MUST retry. Running the freshly copied exe for the first time can hit
+  # Defender/SmartScreen real-time scanning or a process-init race, giving a non-zero
+  # or null exit code even though the install actually succeeded (observed: installer
+  # smoke failed, yet the same command run afterwards returned 0 both via direct spawn
+  # and via Start-Process). Without retry a successful install is reported as failed.
+  # NOTE: keep this file ASCII-only. PowerShell 5.1 reads BOM-less UTF-8 as ANSI/GBK,
+  # so non-ASCII comments turn into mojibake and can corrupt parsing.
+  $smokeExe = Join-Path $InstallDir 'FWArmy.exe'
+  $smokeOk = $false
+  $smokeCode = $null
+  for ($attempt = 1; $attempt -le 4; $attempt++) {
+    try {
+      $pSmoke = Start-Process -FilePath $smokeExe -ArgumentList '--version' -Wait -PassThru
+      $smokeCode = $pSmoke.ExitCode
+      if ($smokeCode -eq 0) { $smokeOk = $true; break }
+    } catch {
+      $smokeCode = 'exception: ' + $_.Exception.Message
+    }
+    if ($attempt -lt 4) {
+      Write-Host "Note: first-run check returned $smokeCode (attempt $attempt/4); retrying after a short wait..." -ForegroundColor Yellow
+      Start-Sleep -Seconds 3
+    }
+  }
+  if (-not $smokeOk) { Fail "installed binary cannot run after 4 attempts (last exit: $smokeCode). Smart App Control may have blocked it." }
 
   Write-Host ''
   Write-Host "FWArmy $Version installed to: $InstallDir" -ForegroundColor Green

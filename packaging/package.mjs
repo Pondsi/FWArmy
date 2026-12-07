@@ -89,6 +89,43 @@ const sha256File = (file) => crypto.createHash('sha256').update(fs.readFileSync(
   console.log(`版本一致性校验通过：${checks.length} 个位点均为 ${VERSION}`);
 }
 
+// ── R187：Windows 脚本编码硬门 ────────────────────────────────────────────
+// PowerShell 5.1 把**无 BOM 的 UTF-8** 按系统 ANSI（中文系统＝GBK）读。中文注释变乱码后，
+// GBK 双字节配对可能吞掉行尾/下一行，**破坏紧随其后的代码**。
+// 实测事故：install.ps1 第 90 行是中文注释、无 BOM，紧跟的 smoke test 语句被破坏 ⇒
+// $pSmoke 为 null ⇒ **安装其实成功却报 "installed binary cannot run"**，
+// 且**与安装路径是否含空格/中文无关**（纯 ASCII 路径同样失败）。
+// 规则：随产品发布的 .ps1/.bat/.cmd **要么纯 ASCII，要么带 UTF-8 BOM**。
+// （fwarmy-tray.ps1 含中文但带 BOM，合规；install.ps1 曾含中文且无 BOM，不合规。）
+{
+  const bad = [];
+  // 只查**随产品发布的**脚本：仓库根一层的 .ps1/.bat/.cmd（install/tray/start/stop 等）
+  // 与 DIST 内的文件。**不扫 out/ 旧产物与 scripts/ 本地工装**（它们不发布）。
+  const targets = [];
+  for (const e of fs.readdirSync(ROOT, { withFileTypes: true })) {
+    if (e.isFile() && /\.(ps1|psm1|psd1|bat|cmd)$/i.test(e.name)) targets.push(path.join(ROOT, e.name));
+  }
+  if (fs.existsSync(DIST)) {
+    const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
+      const p = path.join(d, e.name);
+      return e.isDirectory() ? walk(p) : [p];
+    });
+    for (const p of walk(DIST)) if (/\.(ps1|psm1|psd1|bat|cmd)$/i.test(p)) targets.push(p);
+  }
+  for (const f of targets) {
+    const b = fs.readFileSync(f);
+    const hasBom = b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF;
+    const nonAscii = [...b.toString('utf8')].some((c) => c.charCodeAt(0) > 127);
+    if (nonAscii && !hasBom) bad.push(path.relative(ROOT, f));
+  }
+  if (bad.length) {
+    die(`Windows 脚本编码不合规（含非 ASCII 且无 UTF-8 BOM）：\n  - ${bad.join('\n  - ')}\n`
+      + 'PowerShell 5.1 会按 ANSI/GBK 误读，可能破坏后续代码（曾导致安装成功却报失败）。\n'
+      + '修法：改成纯 ASCII（推荐，install.ps1 要支持 irm | iex），或加 UTF-8 BOM。');
+  }
+  console.log(`Windows 脚本编码校验通过：${targets.length} 个发布脚本均为纯 ASCII 或带 UTF-8 BOM`);
+}
+
 // ── 干净 staging：dist/data、server.log、secret.key 一律禁止 ──────────────
 if (fs.existsSync(path.join(DIST, 'data'))) {
   die(`发现 ${path.join(DIST, 'data')}（运行时数据）。打包禁止携带 data/；请先删除 dist/data 再打包。`);

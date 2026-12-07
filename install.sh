@@ -1,18 +1,18 @@
 #!/bin/sh
 # FWArmy 无证书安装器（macOS / Linux）
 #
-#   curl -fsSL https://github.com/Pondsi/FWArmy/releases/download/v0.8.24/install.sh | sh
+#   curl -fsSL https://github.com/Pondsi/FWArmy/releases/download/v0.8.25/install.sh | sh
 #
 # 做四件事：下载本平台单文件、校验 SHA256、装到用户目录、生成可双击入口。
 # 不请求管理员权限，不启动服务，不覆盖已有的 data/（凭据/统计/日志）。
 #
 # 可用环境变量：
-#   FWARMY_VERSION  指定版本（默认 0.8.24）
+#   FWARMY_VERSION  指定版本（默认 0.8.25）
 #   FWARMY_HOME     指定安装目录
 #   FWARMY_BASE     指定下载源（默认 GitHub Release；本地测试可传目录）
 set -eu
 
-VERSION="${FWARMY_VERSION:-0.8.24}"
+VERSION="${FWARMY_VERSION:-0.8.25}"
 REPO="${FWARMY_REPO:-Pondsi/FWArmy}"
 BASE="${FWARMY_BASE:-https://github.com/$REPO/releases/download/v$VERSION}"
 
@@ -116,7 +116,16 @@ EOF
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
 fi
 
-"$INSTALL_DIR/FWArmy" --version >/dev/null 2>&1 || fail "装好的程序无法执行（可能被系统策略拦截）"
+# R187：首次执行可能被系统策略/实时扫描拦下，而此时安装其实已成功 ⇒ 重试后再判定，
+# 避免把成功安装误报为失败（与 install.ps1 同一口径）。
+smoke_ok=0
+smoke_try=1
+while [ "$smoke_try" -le 4 ]; do
+  if "$INSTALL_DIR/FWArmy" --version >/dev/null 2>&1; then smoke_ok=1; break; fi
+  [ "$smoke_try" -lt 4 ] && sleep 3
+  smoke_try=$((smoke_try + 1))
+done
+[ "$smoke_ok" = "1" ] || fail "装好的程序无法执行（已重试 4 次，可能被系统策略拦截）"
 
 printf '\nFWArmy %s 已安装到：%s\n' "$VERSION" "$INSTALL_DIR"
 if [ "$OS" = "Darwin" ]; then
