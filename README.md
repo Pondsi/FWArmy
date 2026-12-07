@@ -21,6 +21,7 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 - **You host it, you own it.** Run it on an always-on machine at home or on a small cloud server. No third-party relay is involved.
 - **Private by default.** No analytics, telemetry, or accounts. Optional update checks contact GitHub/Gitee, and public-IP detection contacts public lookup endpoints.
 - **Nothing to install.** Release binaries embed their own runtime. No Node.js, administrator rights, or paid certificate is required on Windows, macOS, or Linux.
+- **A public IP is the only requirement.** No domain name and no certificate are needed. FWArmy uses a **self-signed certificate by default** and never obtains a trusted one on its own. To use your own certificate, click **Cert file** then **Key file** (left of the auto-restart toggle) and pick them in the file dialog: the server validates the pair, and on success switches to it and hot-loads it immediately. If validation fails, **nothing changes** and it stays self-signed.
 - **Encrypted end to end.** WArmy encrypts message payloads on the client. FWArmy only sees opaque ciphertext and never holds the keys.
 - **Explicit trust.** Cross-server forwarding requires configured credentials and pinned TLS fingerprints. Discovery is not authorization.
 - **Honest failure.** Offline recipients, rejected messages, expired credentials, and unavailable update sources are reported clearly.
@@ -33,8 +34,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.18/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.18/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.19/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.19/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 

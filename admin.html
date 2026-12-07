@@ -139,6 +139,11 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
   <button class="tab" data-tab="update" data-i18n="tab.update" title="自动更新：检查/下载/重启（单文件运行时才可安装）">更新</button>
   <button class="tab" data-tab="ports" data-i18n="tab.ports" title="端口管理：多业务监听端口（TCP/UDP）、暂停/删除/强制启用、管理入口更改">端口</button>
   <div class="ar" id="arBar" data-i18n-title="ar.title" title="自动重启定时器：到点自动重启服务器；重启后按间隔时间自动算出下次重启时间">
+    <button class="sm" id="certPickCert" data-i18n="cert.pickCert" title="在资源管理器中选择证书文件（PEM/CRT/CER）。选完证书再选私钥，两者齐全后自动验证并切换">证书文件</button>
+    <button class="sm" id="certPickKey" data-i18n="cert.pickKey" title="在资源管理器中选择私钥文件（PEM/KEY）。与证书配对验证通过后自动启用；验证不通过则维持自签">私钥文件</button>
+    <span class="muted" id="certState" style="white-space:nowrap"></span>
+    <input type="file" id="certFileCert" accept=".pem,.crt,.cer,.txt" hidden>
+    <input type="file" id="certFileKey" accept=".pem,.key,.txt" hidden>
     <label class="f" style="flex-direction:row;align-items:center;gap:6px;white-space:nowrap"><input type="checkbox" id="arEnabled"> <span data-i18n="ar.enable">自动重启</span></label>
     <label class="f" style="flex-direction:row;align-items:center;gap:6px;white-space:nowrap" data-i18n="ar.interval">间隔（小时）<input id="arInterval" type="number" min="0.1" max="100000" step="0.1" style="width:86px" title="1–100000 小时"> <span class="muted" id="arApprox"></span></label>
     <label class="f" style="flex-direction:row;align-items:center;gap:6px;white-space:nowrap" data-i18n="ar.next">下次重启时间<input id="arNext" type="datetime-local" step="60" style="width:176px" title="24 小时制，精准到分"></label>
@@ -719,7 +724,7 @@ const I18N = {
 'ai.copy':'复制给 AI','tray.ok':'托盘：已注册（新图标默认在任务栏「^」溢出区，请展开查看）','tray.noSession':'托盘：不可用（无交互桌面会话——需在 RDP 登录的桌面运行）','tray.duplicate':'托盘：重复实例已退出','tray.error':'托盘：启动失败（{e}）','tray.stopped':'托盘：已随主进程退出','tray.unknown':'托盘：未启动',
 'add.count':'{a} / {b} 条 · 单条 ≤ {c} 字节','add.auditPub':'立即发布检查点','add.audit.loading':'审计链：加载中…','btn.exportCfg':'导出配置…','btn.importCfg':'导入配置…',
 'sec.emptyBlacklist':'黑名单为空。','btn.cancel':'取消','btn.save':'保存',
-'ar.title':'自动重启定时器：到点自动重启服务器；重启后按间隔时间自动算出下次重启时间','ar.enable':'自动重启','ar.interval':'间隔（小时）','ar.next':'下次重启时间','ar.approx':'≈ 约 {d} 天','ar.state':'下次重启时间：{t}（距离现在约 {d} 天）','ar.short':'下次：{d}天','ar.disabled':'自动重启未启用','ar.needNext':'请选择下次重启时间（24 小时制，精准到分）',
+'ar.title':'自动重启定时器：到点自动重启服务器；重启后按间隔时间自动算出下次重启时间','ar.enable':'自动重启','ar.interval':'间隔（小时）','ar.next':'下次重启时间','ar.approx':'≈ 约 {d} 天','ar.state':'下次重启时间：{t}（距离现在约 {d} 天）','ar.short':'下次：{d}天','ar.disabled':'自动重启未启用','ar.needNext':'请选择下次重启时间（24 小时制，精准到分）','cert.pickCert':'证书文件','cert.pickKey':'私钥文件','cert.stateSelf':'自签证书（无受信证书）・指纹 {f}…','cert.stateUser':'已启用用户证书・指纹 {f}…','cert.stateAcme':'ACME 自动证书・指纹 {f}…','cert.stateOff':'TLS 已关闭（无证书）','cert.staged':'已选 证书：{c}／私钥：{k}','cert.notPicked':'未选','cert.tooLarge':'文件过大（上限 64KB）','cert.okToast':'证书已验证并启用','cert.warnSelf':'注意：它仍是自签证书，浏览器不会自动信任','cert.failState':'验证未通过，维持原模式：{e}',
 'firstrun.title':'旧版遗留凭据待保存','firstrun.desc':'把它填进 WArmy 客户端的「服务器凭据」即可。明文只在本机显示；保存后请点下面的按钮，服务器会删除明文引导文件。','firstrun.ack':'我已保存，删除明文',
 'ov.usage':'用量汇总','ov.creds':'凭据与用量','add.title':'附加内容（会话提示消息）','add.save':'保存内容库','cfg.global':'全局默认','cfg.ratePerMin':'每分钟次数（不可不限）','cfg.bytesPerMin':'每分钟流量（MB，不可不限）','cfg.dailyReq':'每日次数（0=不限）','cfg.dailyBytes':'每日流量（MB，0=不限）','cfg.monthlyReq':'每月次数（0=不限）','cfg.monthlyBytes':'每月流量（MB，0=不限）','cfg.totalReq':'总次数（0=不限）','cfg.totalBytes':'总流量（MB，0=不限）','cfg.yearlyBytes':'每年流量（MB，0=不限）','cfg.env':'单信封上限（KB）','cfg.queue':'每收件人队列上限','cfg.ttl':'在线 TTL（秒）','cfg.accept':'接受新投递','btn.saveCfg':'保存设置','btn.reprobeIp':'重新探测公网 IP',
 'tls.title':'TLS / 证书','tls.selfsigned':'自签证书 + 指纹固定（默认）','tls.usercert':'用户证书（CA 校验证书链）','tls.off':'关闭 TLS（危险）','tls.certPath':'用户证书 cert 路径','tls.keyPath':'用户私钥 key 路径','tls.hosts':'自签证书额外主机名（逗号分隔）','tls.plain':'允许非回环明文','tls.save':'保存（需重启）','tls.regen':'重新生成自签证书…','tls.mobileCertPath':'手机端口证书 cert 路径（仅 57577）','tls.mobileKeyPath':'手机端口私钥 key 路径（仅 57577）','tls.mobileHintNone':'手机端口证书：未配置（全端口共用主证书）','tls.mobileHintActive':'手机端口 {p} 已用独立证书（指纹 {f}…），其它端口仍用主证书','tls.mobileHintFallback':'手机端口独立证书未生效（{e}），已回落主证书：手机 wss 不受信，明文 ws:// 仍可用',
@@ -763,7 +768,7 @@ const I18N = {
 'ai.copy':'Copy for AI','tray.ok':'Tray: registered (new icon may be in the taskbar ^ overflow)','tray.noSession':'Tray: unavailable (no interactive desktop session)','tray.duplicate':'Tray: duplicate instance exited','tray.error':'Tray: failed to start ({e})','tray.stopped':'Tray: exited with main process','tray.unknown':'Tray: not started',
 'add.count':'{a} / {b} · ≤ {c} bytes each','add.auditPub':'Publish checkpoint now','add.audit.loading':'Audit chain: loading…','btn.exportCfg':'Export config…','btn.importCfg':'Import config…',
 'sec.emptyBlacklist':'Blacklist is empty.','btn.cancel':'Cancel','btn.save':'Save',
-'ar.title':'Auto-restart timer: restarts the server at the scheduled time; the next time is recomputed from the interval after each restart','ar.enable':'Auto restart','ar.interval':'Interval (hours)','ar.next':'Next restart time','ar.approx':'≈ {d} days','ar.state':'Next restart: {t} (≈{d} days from now)','ar.short':'Next: {d}d','ar.disabled':'Auto restart disabled','ar.needNext':'Pick a next restart time (24-hour, to the minute)',
+'ar.title':'Auto-restart timer: restarts the server at the scheduled time; the next time is recomputed from the interval after each restart','ar.enable':'Auto restart','ar.interval':'Interval (hours)','ar.next':'Next restart time','ar.approx':'≈ {d} days','ar.state':'Next restart: {t} (≈{d} days from now)','ar.short':'Next: {d}d','ar.disabled':'Auto restart disabled','ar.needNext':'Pick a next restart time (24-hour, to the minute)','cert.pickCert':'Cert file','cert.pickKey':'Key file','cert.stateSelf':'Self-signed (no trusted cert) · fingerprint {f}…','cert.stateUser':'User certificate active · fingerprint {f}…','cert.stateAcme':'ACME certificate · fingerprint {f}…','cert.stateOff':'TLS off (no certificate)','cert.staged':'Selected cert: {c} / key: {k}','cert.notPicked':'none','cert.tooLarge':'File too large (64KB limit)','cert.okToast':'Certificate validated and enabled','cert.warnSelf':'Note: it is still self-signed, browsers will not trust it automatically','cert.failState':'Validation failed, mode unchanged: {e}',
 'firstrun.title':'Legacy credential pending','firstrun.desc':'Paste it into WArmy client server settings. Plaintext shows only here; after saving click the button below and the server deletes the plaintext file.','firstrun.ack':'Saved - delete plaintext',
 'ov.usage':'Usage summary','ov.creds':'Credentials & usage','add.title':'Addition (session prompt messages)','add.save':'Save library','cfg.global':'Global defaults','cfg.ratePerMin':'Per-minute requests (must be >0)','cfg.bytesPerMin':'Per-minute MB (must be >0)','cfg.dailyReq':'Daily requests (0=unlimited)','cfg.dailyBytes':'Daily MB (0=unlimited)','cfg.monthlyReq':'Monthly requests (0=unlimited)','cfg.monthlyBytes':'Monthly MB (0=unlimited)','cfg.totalReq':'Total requests (0=unlimited)','cfg.totalBytes':'Total MB (0=unlimited)','cfg.yearlyBytes':'Yearly MB (0=unlimited)','cfg.env':'Envelope max (KB)','cfg.queue':'Queue per recipient','cfg.ttl':'Online TTL (seconds)','cfg.accept':'Accept new deliveries','btn.saveCfg':'Save settings','btn.reprobeIp':'Re-probe public IP',
 'tls.title':'TLS / Certificate','tls.selfsigned':'Self-signed + fingerprint pinning (default)','tls.usercert':'User certificate (CA chain)','tls.off':'Disable TLS (dangerous)','tls.certPath':'User cert path','tls.keyPath':'User private key path','tls.hosts':'Extra hostnames for self-signed cert (comma separated)','tls.plain':'Allow plaintext from non-loopback','tls.save':'Save (restart required)','tls.regen':'Regenerate self-signed cert…','tls.mobileCertPath':'Phone-port cert path (57577 only)','tls.mobileKeyPath':'Phone-port key path (57577 only)','tls.mobileHintNone':'Phone-port certificate: not configured (all ports share the main certificate)','tls.mobileHintActive':'Phone port {p} uses its own certificate (fingerprint {f}…); other ports keep the main certificate','tls.mobileHintFallback':'Phone-port certificate not active ({e}); fell back to the main certificate: phone wss is untrusted, plaintext ws:// still works',
@@ -2005,8 +2010,70 @@ function arApproxText(hours) {
   const s = d >= 10 ? Math.round(d) : +(d).toFixed(1);
   return _t('ar.approx').replace('{d}', s);
 }
+/* ── R181：添加证书（两种状态：有证书 / 无证书或只有自签） ──
+ * 产品只要求公网 IP，**不要求域名、不要求证书**；默认自签。
+ * 两个按钮各开一次资源管理器；证书+私钥齐全后自动上传验证：
+ * 通过 ⇒ 自动切到 user-cert 并热加载；不通过 ⇒ 一个字节都不改，维持原模式。 */
+let stagedCert = '', stagedKey = '', stagedCertName = '', stagedKeyName = '', certMsg = '', certMsgErr = false;
+function certModeText() {
+  const m = (S && S.tls && S.tls.mode) || 'self-signed';
+  const f = String((S && S.tls && S.tls.fingerprint) || '').slice(0, 12);
+  if (m === 'user-cert') return _t('cert.stateUser').replace('{f}', f);
+  if (m === 'acme') return _t('cert.stateAcme').replace('{f}', f);
+  if (m === 'off') return _t('cert.stateOff');
+  return _t('cert.stateSelf').replace('{f}', f);
+}
+function renderCertState() {
+  const el = $('#certState');
+  if (!el) return;
+  if (certMsg) { el.textContent = certMsg; el.style.color = certMsgErr ? 'var(--danger)' : ''; return; }
+  if (stagedCertName || stagedKeyName) {
+    el.textContent = _t('cert.staged')
+      .replace('{c}', stagedCertName || _t('cert.notPicked'))
+      .replace('{k}', stagedKeyName || _t('cert.notPicked'));
+    el.style.color = '';
+    return;
+  }
+  el.textContent = certModeText();
+  el.style.color = '';
+}
+function pickCertFile(which) {
+  const inp = $(which === 'cert' ? '#certFileCert' : '#certFileKey');
+  if (inp) { inp.value = ''; inp.click(); }
+}
+async function onCertFilePicked(which, input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  if (f.size > 64 * 1024) { certMsg = _t('cert.tooLarge'); certMsgErr = true; renderCertState(); return; }
+  const text = await f.text();
+  if (which === 'cert') { stagedCert = text; stagedCertName = f.name; }
+  else { stagedKey = text; stagedKeyName = f.name; }
+  certMsg = ''; certMsgErr = false;
+  renderCertState();
+  if (stagedCert && stagedKey) await uploadCert();
+}
+async function uploadCert() {
+  try {
+    const j = await api('/api/admin/tls-upload', { certPem: stagedCert, keyPem: stagedKey });
+    stagedCert = stagedKey = stagedCertName = stagedKeyName = '';
+    certMsg = ''; certMsgErr = false;
+    toast(_t('cert.okToast') + (j.selfSigned ? ' ' + _t('cert.warnSelf') : ''));
+    await refresh();
+    renderCertState();
+  } catch (e) {
+    certMsg = _t('cert.failState').replace('{e}', e.message);
+    certMsgErr = true;
+    renderCertState();
+    toast(e.message, true);
+  }
+}
+$('#certPickCert').addEventListener('click', () => pickCertFile('cert'));
+$('#certPickKey').addEventListener('click', () => pickCertFile('key'));
+$('#certFileCert').addEventListener('change', (ev) => void onCertFilePicked('cert', ev.target));
+$('#certFileKey').addEventListener('change', (ev) => void onCertFilePicked('key', ev.target));
 function renderAutoRestart(ar) {
   AR = ar;
+  renderCertState();
   const on = $('#arEnabled'), iv = $('#arInterval'), nx = $('#arNext');
   if (!on || !iv || !nx) return;
   if (!arDirty) {

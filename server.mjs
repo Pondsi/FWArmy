@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.18';
+export const VERSION = '0.8.19';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -2863,6 +2863,15 @@ export async function startServer(options = {}) {
       return null;
     }
   }
+  /**
+   * R181：读私钥文件——**兼容加密落盘**。用户自带的明文 PEM 照旧可读；
+   * 通过管理页「添加证书」上传的私钥会用 secret box 加密落盘（enc:v1: 前缀），这里解密。
+   * 目的：上传的私钥不以明文躺在磁盘上，与产品自签私钥同一保护级别。
+   */
+  function readKeyPem(p) {
+    const raw = fs.readFileSync(p, 'utf8');
+    return raw.startsWith('enc:v1:') ? secret.open(raw, 'tls.key') : raw;
+  }
   function loadOrCreateTls() {
     if (cfg.tls.mode === 'off') return null;
     if (cfg.tls.mode === 'acme') {
@@ -2873,7 +2882,7 @@ export async function startServer(options = {}) {
       if (!cfg.tls.certFile || !cfg.tls.keyFile) throw new Error('user-cert 需要同时配置 certFile 与 keyFile');
       certPath = path.resolve(cfg.tls.certFile);
       certPem = fs.readFileSync(certPath, 'utf8');
-      keyPem = fs.readFileSync(path.resolve(cfg.tls.keyFile), 'utf8');
+      keyPem = readKeyPem(path.resolve(cfg.tls.keyFile));
     } else {
       fs.mkdirSync(TLS_DIR, { recursive: true });
       certPath = path.join(TLS_DIR, 'cert.pem');
@@ -2935,7 +2944,7 @@ export async function startServer(options = {}) {
     try {
       const certPath = path.resolve(cf);
       const certPem = fs.readFileSync(certPath, 'utf8');
-      const keyPem = fs.readFileSync(path.resolve(kf), 'utf8');
+      const keyPem = readKeyPem(path.resolve(kf));
       tls.createSecureContext({ cert: certPem, key: keyPem }); // 证书与私钥必须匹配
       const x = new crypto.X509Certificate(certPem);
       if (new Date(x.validTo).getTime() <= Date.now()) throw new Error('cert-expired');
@@ -5396,7 +5405,7 @@ export async function startServer(options = {}) {
       if (next.mode === 'off' && j.confirmInsecure !== true) return send(res, 400, { ok: false, error: 'confirm-insecure-required' });
       if (next.mode === 'user-cert') {
         if (!next.certFile || !next.keyFile) return send(res, 400, { ok: false, error: 'cert-and-key-required' });
-        try { tls.createSecureContext({ cert: fs.readFileSync(path.resolve(next.certFile), 'utf8'), key: fs.readFileSync(path.resolve(next.keyFile), 'utf8') }); }
+        try { tls.createSecureContext({ cert: fs.readFileSync(path.resolve(next.certFile), 'utf8'), key: readKeyPem(path.resolve(next.keyFile)) }); }
         catch (e) { return send(res, 400, { ok: false, error: 'bad-cert-or-key:' + String(e && e.message || e).slice(0, 80) }); }
       }
       // R179：手机端口独立证书（可选增强）。只填一个＝配置错误；两个都填就必须真能加载，否则拒绝保存。
@@ -5404,7 +5413,7 @@ export async function startServer(options = {}) {
       const mcf = String(next.mobileCertFile || '').trim(), mkf = String(next.mobileKeyFile || '').trim();
       if ((mcf && !mkf) || (!mcf && mkf)) return send(res, 400, { ok: false, error: 'mobile-cert-and-key-required' });
       if (mcf && mkf) {
-        try { tls.createSecureContext({ cert: fs.readFileSync(path.resolve(mcf), 'utf8'), key: fs.readFileSync(path.resolve(mkf), 'utf8') }); }
+        try { tls.createSecureContext({ cert: fs.readFileSync(path.resolve(mcf), 'utf8'), key: readKeyPem(path.resolve(mkf)) }); }
         catch (e) { return send(res, 400, { ok: false, error: 'bad-mobile-cert-or-key:' + String(e && e.message || e).slice(0, 80) }); }
       }
       const prevTls = cfg.tls;
@@ -5412,6 +5421,58 @@ export async function startServer(options = {}) {
       if (!saveCfg()) { cfg.tls = prevTls; return send(res, 500, { ok: false, error: 'persist-failed' }); }
       log('INFO', `TLS 配置已保存 mode=${next.mode} allowPlaintext=${next.allowPlaintext} 手机独立证书=${mcf && mkf ? '已配置' : '未配置'}（需重启生效）`);
       return send(res, 200, { ok: true, tls: tlsPublicView(), restartRequired: true });
+    }
+    /**
+     * R181：管理页「添加证书」——上传证书 + 私钥，**服务端自行验证**：
+     *   通过 ⇒ 落盘（私钥加密）+ 自动切到 user-cert 模式 + **热加载立即生效**；
+     *   不通过 ⇒ **一个字节都不改**，维持原模式（默认自签）。
+     * 产品定位：**只要求公网 IP，不要求域名、不要求证书**；默认自签，受信证书是用户显式添加的可选增强。
+     */
+    if (req.method === 'POST' && p === '/api/admin/tls-upload') {
+      const j = await body(req);
+      const certPem = String(j.certPem || ''), keyPem = String(j.keyPem || '');
+      const MAX_PEM = 64 * 1024;
+      if (!certPem.trim() || !keyPem.trim()) return send(res, 400, { ok: false, error: 'cert-and-key-required', hint: '需要同时选择证书文件与私钥文件' });
+      if (certPem.length > MAX_PEM || keyPem.length > MAX_PEM) return send(res, 400, { ok: false, error: 'cert-too-large' });
+      let x;
+      try { x = new crypto.X509Certificate(certPem); }
+      catch (e) { return send(res, 400, { ok: false, error: 'bad-cert', hint: String((e && e.message) || e).slice(0, 120) }); }
+      try { tls.createSecureContext({ cert: certPem, key: keyPem }); }
+      catch (e) { return send(res, 400, { ok: false, error: 'bad-key-or-mismatch', hint: '私钥无法解析，或与证书不配对：' + String((e && e.message) || e).slice(0, 100) }); }
+      if (new Date(x.validTo).getTime() <= Date.now()) return send(res, 400, { ok: false, error: 'cert-expired', notAfter: x.validTo });
+      const certOut = path.join(TLS_DIR, 'user-cert.pem'), keyOut = path.join(TLS_DIR, 'user-key.pem');
+      try {
+        fs.mkdirSync(TLS_DIR, { recursive: true });
+        fs.writeFileSync(certOut, certPem, { mode: 0o600 });
+        // 私钥**加密落盘**，与产品自签私钥同一保护级别（读取侧 readKeyPem 兼容 enc:v1:）
+        fs.writeFileSync(keyOut, secret.seal(keyPem, 'tls.key'), { mode: 0o600 });
+      } catch (e) { return send(res, 500, { ok: false, error: 'persist-failed', hint: String((e && e.message) || e).slice(0, 120) }); }
+      const prevTls = cfg.tls;
+      cfg.tls = normTlsCfg({ ...cfg.tls, mode: 'user-cert', certFile: certOut, keyFile: keyOut });
+      if (!saveCfg()) { cfg.tls = prevTls; return send(res, 500, { ok: false, error: 'persist-failed' }); }
+      // 切到 user-cert 后停掉 ACME 续期定时器，否则续期会把用户上传的证书覆盖回去
+      try { if (acmeManager) acmeManager.stopScheduler(); } catch { /* noop */ }
+      const fingerprint = crypto.createHash('sha256').update(x.raw).digest('hex');
+      let hot = false;
+      try {
+        if (httpsSrvRef && httpsSrvRef.setSecureContext) {
+          httpsSrvRef.setSecureContext({ key: keyPem, cert: certPem, minVersion: 'TLSv1.2', ticketKeys, sessionTimeout: 3600 });
+          hot = true;
+        }
+      } catch (e) { log('WARN', '[tls] 上传证书热加载失败，重启后生效：' + String((e && e.message) || e).slice(0, 120)); }
+      if (hot) tlsInfo = { certPem, keyPem, certPath: certOut, fingerprint, notAfter: x.validTo };
+      const selfSigned = x.issuer === x.subject;
+      const warnings = [];
+      if (selfSigned) warnings.push('self-signed-not-ca-trusted');
+      if (new Date(x.validTo).getTime() - Date.now() < 30 * 86400000) warnings.push('expires-within-30-days');
+      log('WARN', `[tls] 已启用用户上传证书（指纹 ${fingerprint.slice(0, 16)}…，${selfSigned ? '自签' : '非自签'}，有效期至 ${new Date(x.validTo).toISOString()}）。`
+        + '本机指纹已改变：已固定旧指纹（pin）的对端会失联，需改用「域名/IP + 系统 CA 校验（verify）」或重新固定新指纹。');
+      return send(res, 200, {
+        ok: true, tls: tlsPublicView(), fingerprint, notAfter: x.validTo, selfSigned,
+        subjectAltName: String(x.subjectAltName || ''), warnings,
+        restartRequired: !hot,
+        hint: '证书已生效。本机 TLS 指纹已改变：已固定旧指纹的对端需重新固定或改用 verify 模式。',
+      });
     }
     if (req.method === 'GET' && p === '/api/admin/credentials') {
       const page = adminPage(u);
