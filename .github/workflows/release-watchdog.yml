@@ -1,0 +1,69 @@
+name: release watchdog (bounded auto-retry)
+
+# ★R186 档三第三项：自动重触发，不需要人工去 Actions 页面点重跑。
+# 背景：macOS arm64 托管运行器容量不足时 job 会在排队中被取消，Publish 被跳过 ⇒
+# tag 推了但 Release 不存在。C 方案已让"等容量"在 run 内可达，本 watchdog 处理
+# "整个 run 已经结束但仍然没有 Release"的残留情况。
+#
+# 严格限界，避免无限重试烧 CI 分钟：
+#   - 只看最近 5 个 tag；
+#   - 只处理"最新 run 已 conclusion=failure 且该 tag 无 Release"；
+#   - 只处理 6 小时内的 run；
+#   - run_attempt >= 4 就不再重跑（改为人工介入）；
+#   - 每次 schedule 最多重跑 1 个 run。
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: fwarmy-release-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Find tags whose release is missing and retry once (bounded)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          api() { curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
+          tags=$(api "https://api.github.com/repos/$REPO/tags?per_page=5" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{for(const t of JSON.parse(s))console.log(t.name)})")
+          acted=0
+          for tag in $tags; do
+            [ "$acted" -ge 1 ] && break
+            if api "https://api.github.com/repos/$REPO/releases/tags/$tag" >/dev/null 2>&1; then
+              echo "$tag: release exists, skip"; continue
+            fi
+            echo "$tag: NO RELEASE"
+            run=$(api "https://api.github.com/repos/$REPO/actions/runs?per_page=30" | node -e "
+              let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{
+                const j=JSON.parse(s);
+                const r=(j.workflow_runs||[]).filter(x=>x.head_branch===process.argv[1]&&x.name.includes('three-platform'))
+                  .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))[0];
+                if(!r){console.log('');return}
+                console.log([r.id,r.status,r.conclusion,r.run_attempt,r.updated_at].join('|'));
+              })" "$tag")
+            [ -z "$run" ] && { echo "$tag: no build run found"; continue; }
+            id=$(echo "$run" | cut -d'|' -f1); st=$(echo "$run" | cut -d'|' -f2)
+            cc=$(echo "$run" | cut -d'|' -f3); at=$(echo "$run" | cut -d'|' -f4); up=$(echo "$run" | cut -d'|' -f5)
+            echo "$tag: run=$id status=$st conclusion=$cc attempt=$at updated=$up"
+            [ "$st" != "completed" ] && { echo '  still running, leave it'; continue; }
+            [ "$cc" = "success" ] && { echo '  run succeeded but no release? needs human'; continue; }
+            [ "$at" -ge 4 ] && { echo '  attempt cap reached, needs human'; continue; }
+            age=$(( ( $(date +%s) - $(date -d "$up" +%s) ) / 60 ))
+            [ "$age" -gt 360 ] && { echo "  too old (${age}min), needs human"; continue; }
+            echo "  -> rerun-failed-jobs"
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/actions/runs/$id/rerun-failed-jobs")
+            echo "  rerun HTTP $code"
+            [ "$code" = "201" ] && acted=$((acted+1))
+          done
+          echo "WATCHDOG_DONE acted=$acted"

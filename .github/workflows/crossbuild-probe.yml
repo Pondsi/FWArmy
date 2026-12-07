@@ -85,9 +85,13 @@ jobs:
           sudo apt-get update -qq >/dev/null 2>&1
           sudo apt-get install -y -qq ldid >/dev/null 2>&1
           command -v ldid && echo 'LDID_AVAILABLE=yes' || echo 'LDID_AVAILABLE=no'
-          echo '=== try cargo apple-codesign (rcodesign) ==='
-          command -v cargo >/dev/null 2>&1 && echo 'cargo present' || echo 'cargo absent'
-          echo 'available=none' > /dev/null
+          echo '=== try cargo apple-codesign (provides rcodesign) ==='
+          if ! command -v rcodesign >/dev/null 2>&1 && command -v cargo >/dev/null 2>&1; then
+            echo 'installing apple-codesign via cargo (may take several minutes)'
+            cargo install apple-codesign --locked --root "$HOME/.cargo" 2>&1 | tail -5
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          command -v rcodesign && echo 'RCODESIGN_AVAILABLE=yes' || echo 'RCODESIGN_AVAILABLE=no'
           if command -v ldid >/dev/null 2>&1; then echo 'kind=ldid' >> "$GITHUB_OUTPUT";
           elif command -v rcodesign >/dev/null 2>&1; then echo 'kind=rcodesign' >> "$GITHUB_OUTPUT";
           else echo 'kind=none' >> "$GITHUB_OUTPUT"; fi
@@ -96,6 +100,7 @@ jobs:
         shell: bash
         run: |
           set +e
+          export PATH="$HOME/.cargo/bin:$PATH"
           if command -v ldid >/dev/null 2>&1; then
             ldid -S .cross/FWArmy && echo 'LDID_SIGN_OK' || echo 'LDID_SIGN_FAILED'
           elif command -v rcodesign >/dev/null 2>&1; then
@@ -111,16 +116,21 @@ jobs:
           node -e "
             const fs=require('fs');
             const b=fs.readFileSync('.cross/FWArmy');
-            const magic=b.readUInt32BE(0);
-            const is64 = magic===0xfeedfacf;
-            console.log('magic=0x'+magic.toString(16)+' is64='+is64);
-            if(!is64){console.log('NOT_MACHO_64');process.exit(0)}
-            const ncmds=b.readUInt32LE(16);
+            // Mach-O 头按**目标端序**存放：arm64 是小端，故 magic 在文件里是 cf fa ed fe。
+            // 上一版用 readUInt32BE 读，把合法 arm64 误判成 NOT_MACHO_64——已修正为两种端序都认。
+            const be=b.readUInt32BE(0), le=b.readUInt32LE(0);
+            let le32=null;
+            if(be===0xfeedfacf){le32=false;} else if(le===0xfeedfacf){le32=true;}
+            console.log('magic_be=0x'+be.toString(16)+' magic_le=0x'+le.toString(16));
+            if(le32===null){console.log('NOT_MACHO_64');process.exit(0)}
+            const u32=(o)=>le32?b.readUInt32LE(o):b.readUInt32BE(o);
+            console.log('MACHO_64=true littleEndian='+le32+' cputype=0x'+u32(4).toString(16)+' (0x100000c=arm64)');
+            const ncmds=u32(16);
             let off=32, found=false;
             for(let i=0;i<ncmds;i++){
-              const cmd=b.readUInt32LE(off), size=b.readUInt32LE(off+4);
+              const cmd=u32(off), size=u32(off+4);
               if(cmd===0x1d){found=true;console.log('LC_CODE_SIGNATURE present at '+off);}
-              if(cmd===0x19){console.log('LC_SEGMENT_64 name='+b.slice(off+8,off+24).toString('latin1').replace(/\0.*$/,''));}
+              if(cmd===0x19){console.log('LC_SEGMENT_64 name='+b.slice(off+8,off+24).toString('latin1').replace(/\0.*\$/,''));}
               off+=size;
             }
             console.log('HAS_CODE_SIGNATURE='+found);
@@ -147,3 +157,48 @@ jobs:
           path: .cross/FWArmy
           if-no-files-found: warn
           retention-days: 7
+
+  # ★执行验证：没有自有 arm64 Mac，就用 GitHub 托管 arm64 机器**偶尔**验一次。
+  # 这是"交叉构建能否用于发布"的**唯一决定性证据**——产出像 Mach-O 不等于能在 Apple Silicon 上跑。
+  # 注意：本 job 仍依赖稀缺 runner，但它**不是每次发布的硬门**，只在实验时跑；
+  # 一旦验证通过，日常构建就可以全在 Linux 上做，不再受 macOS 容量影响。
+  # 拿不到 runner 时本 job 会被取消——那只是"本次没验成"，不影响任何发布。
+  verify-on-arm64:
+    name: execute cross-built binary on real arm64 macOS
+    needs: probe
+    runs-on: macos-14
+    steps:
+      - name: Download cross-built artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: crossbuild-arm64-probe
+          path: cross
+
+      - name: Show host arch and binary type
+        shell: bash
+        run: |
+          uname -m
+          sysctl -n machdep.cpu.brand_string || true
+          file cross/FWArmy
+          codesign --verify --strict --verbose=2 cross/FWArmy || echo 'CODESIGN_VERIFY_FAILED'
+          codesign -dv cross/FWArmy 2>&1 | head -12 || true
+
+      - name: Execute it and check the health endpoint
+        shell: bash
+        run: |
+          set +e
+          chmod +x cross/FWArmy
+          mkdir -p tdata
+          ./cross/FWArmy --server --port=8799 --host=127.0.0.1 --data=./tdata --no-open --quiet --no-tray > run.log 2>&1 &
+          PID=$!
+          ok=0
+          for i in $(seq 1 40); do
+            sleep 1
+            if curl -fsS -m 3 http://127.0.0.1:8799/api/health > health.json 2>/dev/null; then ok=1; break; fi
+          done
+          echo "HEALTH_OK=$ok"
+          if [ "$ok" = "1" ]; then cat health.json; echo; fi
+          echo '--- run.log (tail) ---'; tail -20 run.log
+          kill $PID 2>/dev/null
+          if [ "$ok" != "1" ]; then echo 'CROSS_BUILT_BINARY_DID_NOT_RUN'; exit 1; fi
+          echo 'CROSS_BUILT_BINARY_RUNS_ON_ARM64'
