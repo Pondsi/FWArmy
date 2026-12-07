@@ -2170,9 +2170,9 @@ function renderPorts() {
           : `<span class="pill bad">${_t('st.errDetail')}</span>`;
       const btns = [];
       if (it.reserved) {
-        // R178b：手机 Web 专用端口为固定保留项，不给暂停/删除/改入口按钮；被占用时仍可强制启用
-        if (it.status === 'error' && it.error === 'occupied' && it.protocol === 'tcp') btns.push(`<button class="sm danger" data-pt-act="force" data-port="${it.port}" data-pt-proto="tcp">${_t('btn.force')}</button>`);
-        else if (it.status !== 'listening') btns.push(`<button class="sm good" data-pt-act="resume" data-port="${it.port}" data-pt-proto="${it.protocol}">${_t('btn.resume')}</button>`);
+        // R178b：手机 Web 专用端口为固定保留项，不给暂停/删除/改入口按钮。
+        // R178d：**也不给强制启用**——force 会杀占用进程，同机时占用者可能是 WArmy 手机 web。
+        if (it.status !== 'listening') btns.push(`<button class="sm good" data-pt-act="resume" data-port="${it.port}" data-pt-proto="${it.protocol}">${_t('btn.resume')}</button>`);
       } else if (it.main) {
         // R135：管理入口端口不可暂停/删除/强制启用，只能更改端口号
         btns.push(`<input id="ptEntryNew" type="number" min="1" max="65535" step="1" value="${it.port}" style="width:76px" title="新的管理入口端口">`);

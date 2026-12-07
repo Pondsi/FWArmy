@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.16';
+export const VERSION = '0.8.17';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -2245,11 +2245,14 @@ export async function startServer(options = {}) {
     const credsUse = (port) => Object.values(creds).filter((c) => (c.port || 0) === port).length
       + expand.inbound.filter((c) => (c.port || 0) === port).length;
     // R166：视图与实际监听一致——显式 --port 时只看该端口（cfg.ports 保持持久化配置，不被运行参数覆盖）
-    const tcpItems = viewPorts.map((port) => {
+    // R178e：非显式模式必须读 live cfg.ports——增删/改入口都是整体重新赋值 cfg.ports，
+    // 启动时取的数组引用会立刻失效，导致端口页看不到新增端口、已删除端口仍留在列表里。
+    const list = opt.portExplicit ? viewPorts : cfg.ports;
+    const tcpItems = list.map((port) => {
       const st = portStates.get(port) || { status: 'error', error: 'unknown' };
       return {
         port, protocol: 'tcp', status: st.status, error: st.error || '',
-        creds: credsUse(port), main: port === viewPorts[0],
+        creds: credsUse(port), main: port === list[0],
         reserved: port === MOBILE_PORT, // R178b：手机 Web 专用固定端口，UI 渲染为只读保留行
         plaintextOk: port === MOBILE_PORT && cfg.tls.mobilePlaintext !== false, // R178c：该端口放行 ws:// 明文
       };
@@ -2268,7 +2271,7 @@ export async function startServer(options = {}) {
       ok: true,
       defaultCredPort: CRED_DEFAULT_PORT,
       defaultExpandPort: EXPAND_DEFAULT_PORT,
-      entryPort: viewPorts[0],
+      entryPort: list[0],
       mainPort: boundPort || opt.port,
       items: [...tcpItems, ...udpItems],
     };
@@ -4977,9 +4980,16 @@ export async function startServer(options = {}) {
         return send(res, 400, { ok: false, error: 'entry-port-fixed', hint: '管理入口端口不可暂停/删除，只能在「端口」页更改端口号' });
       }
       // R178b：手机 Web 专用端口 57577 为固定保留项——不可暂停/删除/改为管理入口。
-      // 与入口端口同一套保护模式；add/resume/force 仍允许（用于被占用后恢复监听）。
+      // 与入口端口同一套保护模式；add/resume 仍允许（用于被占用后恢复监听）。
       if (port === MOBILE_PORT && (action === 'pause' || action === 'remove' || action === 'entry')) {
         return send(res, 400, { ok: false, error: 'mobile-port-fixed', hint: `手机 Web 专用端口 ${MOBILE_PORT} 为固定保留项，不可删除或停用` });
+      }
+      // R178d（答 WArmy R388 §3，H3 互认）：**禁止对手机端口 force**。
+      // force 会结束占用该端口的进程；同机部署时占用者往往是 WArmy 的手机 web 服务，
+      // 强制启用等于杀掉对方的服务。改为如实报错并提示关闭占用实例，由人决定。
+      if (port === MOBILE_PORT && action === 'force') {
+        return send(res, 400, { ok: false, error: 'mobile-port-force-disabled',
+          hint: `手机 Web 专用端口 ${MOBILE_PORT} 不支持强制启用：占用者可能是同机的其它服务（如 WArmy 手机 web），强制结束会中断它。请先自行关闭占用该端口的程序，再点「恢复」。生产建议两个服务不同机部署。` });
       }
       // R134：管理入口端口修改（移到列表首位并启用）
       if (action === 'entry') {
@@ -6041,10 +6051,10 @@ export async function startServer(options = {}) {
   let boundPort = 0;
   const wantPorts = opt.portExplicit ? [opt.port] : cfg.ports;
   // R166：显式 --port 是运行参数，只影响本次监听与视图；不再覆盖 cfg.ports（否则后续 saveCfg 会把默认端口 59599/58588 从 config.json 抹掉——更新重启带 --port 导致默认端口丢失的根因）。
-  // viewPorts = 本次进程端口视图：显式模式从 [opt.port] 起，随端口管理操作（add/entry/remove/凭据端口自动加）同步；
-  // 默认模式直接引用 cfg.ports（持久化配置即视图）。
-  let viewPorts = opt.portExplicit ? [opt.port] : cfg.ports;
-  const syncViewPorts = () => { if (opt.portExplicit) viewPorts = [...new Set(viewPorts)]; };
+  // viewPorts = **显式模式专用**的本次进程端口视图：从 [opt.port] 起，随端口管理操作（add/entry/remove/凭据端口自动加）同步。
+  // 非显式模式由 portsView() 直接读 live cfg.ports（见 R178e）——**不要再把 viewPorts 别名到 cfg.ports**：
+  // 增删改入口都是整体重新赋值 cfg.ports，别名会立刻变成过期快照（0.7.32~0.8.16 端口页失真的根因）。
+  let viewPorts = [opt.port];
   const finishIfOurs = async (p) => {
     const h = await probe(p);
     const sameOurs = h && (h.server === 'fwarmy-relay' || h.server === 'warmy-relay') && h.dataDirHash === dataDirHash;
