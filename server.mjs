@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.17';
+export const VERSION = '0.8.18';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -849,6 +849,11 @@ function normTlsCfg(raw) {
     mobilePlaintext: t.mobilePlaintext !== false, // R178c：默认放行手机端口明文；显式 false 才关
     certFile: String(t.certFile || '').slice(0, 500),
     keyFile: String(t.keyFile || '').slice(0, 500),
+    // R179（C1-a）：**只给手机端口 57577 用的独立证书**（user-cert 形式）。
+    // 两个都填才生效；留空＝全端口共用主证书（与旧版完全一致）。
+    // 目的：手机侧要受信证书，而 59599/58588 的自签指纹被内置 pin 固定，不能一起换。
+    mobileCertFile: String(t.mobileCertFile || '').slice(0, 500),
+    mobileKeyFile: String(t.mobileKeyFile || '').slice(0, 500),
     hostnames: Array.isArray(t.hostnames) ? t.hostnames.map((x) => String(x).slice(0, 253)).filter(Boolean).slice(0, 16) : d.hostnames,
     domain: String(t.domain || '').trim().toLowerCase().slice(0, 253),
     altNames: Array.isArray(t.altNames) ? t.altNames.map((x) => String(x).trim().toLowerCase().slice(0, 253)).filter(Boolean).slice(0, 8) : [],
@@ -1839,6 +1844,9 @@ export async function startServer(options = {}) {
     expandSourceCount = MAX_EXPAND_SOURCES;
   }
   let tlsInfo = null;
+  // R179（C1-a）：手机端口独立证书。null＝未配置或加载失败（回落主证书，并如实记录原因）。
+  let mobileTlsInfo = null;
+  let mobileTlsError = '';
   let expandDirty = false;
   let expandTimer = null;
   let expandCredIndex = new Map();
@@ -1977,15 +1985,30 @@ export async function startServer(options = {}) {
     }
     markExpandDirty();
   }
+  /** R179：手机端口独立证书的状态——必须可见，回落主证书时不能静默。 */
+  function mobileCertView(includePath = true) {
+    const configured = !!(String(cfg.tls.mobileCertFile || '').trim() || String(cfg.tls.mobileKeyFile || '').trim());
+    return {
+      port: MOBILE_PORT,
+      configured,
+      active: !!mobileTlsInfo,
+      fingerprint: mobileTlsInfo ? mobileTlsInfo.fingerprint : '',
+      notAfter: mobileTlsInfo ? mobileTlsInfo.notAfter : '',
+      ...(includePath && mobileTlsInfo ? { certPath: mobileTlsInfo.certPath } : {}),
+      error: mobileTlsError,
+    };
+  }
   function tlsPublicView(includePath = true) {
     return tlsInfo ? {
       mode: cfg.tls.mode, secure: true, fingerprint: tlsInfo.fingerprint,
       ...(includePath ? { certPath: tlsInfo.certPath } : {}), keyEncrypted: cfg.tls.mode === 'self-signed',
       allowPlaintext: !!cfg.tls.allowPlaintext,
       notAfter: tlsInfo.notAfter,
+      mobileCert: mobileCertView(includePath),
     } : {
       mode: 'off', secure: false, fingerprint: '', keyEncrypted: false,
       allowPlaintext: true, notAfter: '',
+      mobileCert: mobileCertView(includePath),
     };
   }
   function expandView() {
@@ -2255,6 +2278,8 @@ export async function startServer(options = {}) {
         creds: credsUse(port), main: port === list[0],
         reserved: port === MOBILE_PORT, // R178b：手机 Web 专用固定端口，UI 渲染为只读保留行
         plaintextOk: port === MOBILE_PORT && cfg.tls.mobilePlaintext !== false, // R178c：该端口放行 ws:// 明文
+        // R179：该端口实际用哪张证书（mobile＝手机独立证书，shared＝主证书，none＝TLS 关）
+        cert: port === MOBILE_PORT && mobileTlsInfo ? 'mobile' : (tlsInfo ? 'shared' : 'none'),
       };
     });
     const udpItems = cfg.dht.udpPorts.map((port) => {
@@ -2280,7 +2305,10 @@ export async function startServer(options = {}) {
     return new Promise((resolve) => {
       const cp = require('node:child_process');
       if (process.platform === 'win32') {
-        cp.execFile('netstat', ['-ano', '-p', 'tcp'], { windowsHide: true, timeout: 5000 }, (err, stdout) => {
+        // R180：**不能加 `-p tcp`**——Windows netstat 的 tcp 只含 IPv4，IPv6 监听在 tcpv6 里。
+        // 只查 tcp 会让 force 找不到 IPv6 上的占用者，误报"没有可结束的进程"。
+        // 不带 -p 时 v4/v6 的 proto 列都是 TCP；UDP 行没有 LISTENING，不会被下面的正则命中。
+        cp.execFile('netstat', ['-ano'], { windowsHide: true, timeout: 5000 }, (err, stdout) => {
           if (err) return resolve(0);
           for (const line of String(stdout).split(/\r?\n/)) {
             const m = /TCP\s+[\d.:\[\]]+:(\d+)\s+[\d.:\[\]]+:0\s+LISTENING\s+(\d+)/.exec(line);
@@ -2884,6 +2912,46 @@ export async function startServer(options = {}) {
       notAfter: x.validTo,
     };
   }
+  /**
+   * R179（C1-a）：只给手机端口加载独立证书（user-cert 形式）。
+   * 与主证书完全分离 ⇒ 换手机证书**不会改动 59599/58588 的指纹**，出厂内置 pin 不受影响。
+   * 这是**可选增强**：加载失败不阻断启动，回落主证书并如实记录原因（管理页可见）——
+   * 回落后的行为就是旧版行为（明文 ws:// 仍可用），不是新的安全降级；但必须可见，不能静默。
+   */
+  function loadMobileTls() {
+    mobileTlsInfo = null; mobileTlsError = '';
+    const cf = String(cfg.tls.mobileCertFile || '').trim(), kf = String(cfg.tls.mobileKeyFile || '').trim();
+    if (!cf && !kf) return null;
+    if (cfg.tls.mode === 'off') {
+      mobileTlsError = 'tls-mode-off';
+      log('WARN', '[tls] 手机端口独立证书未生效：tls.mode=off 时全端口都不提供 TLS');
+      return null;
+    }
+    if (!cf || !kf) {
+      mobileTlsError = 'cert-and-key-required';
+      log('WARN', '[tls] 手机端口独立证书未生效：mobileCertFile 与 mobileKeyFile 必须同时配置');
+      return null;
+    }
+    try {
+      const certPath = path.resolve(cf);
+      const certPem = fs.readFileSync(certPath, 'utf8');
+      const keyPem = fs.readFileSync(path.resolve(kf), 'utf8');
+      tls.createSecureContext({ cert: certPem, key: keyPem }); // 证书与私钥必须匹配
+      const x = new crypto.X509Certificate(certPem);
+      if (new Date(x.validTo).getTime() <= Date.now()) throw new Error('cert-expired');
+      mobileTlsInfo = {
+        certPem, keyPem, certPath,
+        fingerprint: crypto.createHash('sha256').update(x.raw).digest('hex'),
+        notAfter: x.validTo,
+      };
+      log('INFO', `[tls] 手机端口 ${MOBILE_PORT} 使用独立证书（指纹 ${mobileTlsInfo.fingerprint.slice(0, 16)}…，有效期至 ${new Date(x.validTo).toISOString()}）；其它端口仍用主证书`);
+      return mobileTlsInfo;
+    } catch (e) {
+      mobileTlsError = String((e && e.message) || e).slice(0, 200);
+      log('WARN', `[tls] 手机端口独立证书加载失败，已回落主证书（手机 wss 将不受信）：${mobileTlsError}`);
+      return null;
+    }
+  }
   try {
     tlsInfo = loadOrCreateTls();
   } catch (e) {
@@ -2892,6 +2960,7 @@ export async function startServer(options = {}) {
   }
   if (tlsInfo) log('INFO', `TLS：${cfg.tls.mode} 已启用，证书指纹 sha256:${tlsInfo.fingerprint}`);
   else log('WARN', 'TLS：已按配置关闭（仅回环/VPN 场景可接受）');
+  loadMobileTls();
 
   function credStat(c) {
     let s = stats.credentials[c.id];
@@ -4985,11 +5054,12 @@ export async function startServer(options = {}) {
         return send(res, 400, { ok: false, error: 'mobile-port-fixed', hint: `手机 Web 专用端口 ${MOBILE_PORT} 为固定保留项，不可删除或停用` });
       }
       // R178d（答 WArmy R388 §3，H3 互认）：**禁止对手机端口 force**。
-      // force 会结束占用该端口的进程；同机部署时占用者往往是 WArmy 的手机 web 服务，
-      // 强制启用等于杀掉对方的服务。改为如实报错并提示关闭占用实例，由人决定。
+      // force 会结束占用该端口的进程；同机部署时占用者可能是别的用户服务，强制启用等于杀掉它。
+      // 改为如实报错并提示关闭占用实例，由人决定。
+      // R180：WArmy 手机 web 已迁 56566（R395），57577 只归本中继 ⇒ 去掉拿它举例的过时文案与"不同机部署"建议。
       if (port === MOBILE_PORT && action === 'force') {
         return send(res, 400, { ok: false, error: 'mobile-port-force-disabled',
-          hint: `手机 Web 专用端口 ${MOBILE_PORT} 不支持强制启用：占用者可能是同机的其它服务（如 WArmy 手机 web），强制结束会中断它。请先自行关闭占用该端口的程序，再点「恢复」。生产建议两个服务不同机部署。` });
+          hint: `手机 Web 专用端口 ${MOBILE_PORT} 不支持强制启用：占用者可能是同机的其它服务，强制结束会中断它。请先自行关闭占用该端口的程序，再点「恢复」。` });
       }
       // R134：管理入口端口修改（移到列表首位并启用）
       if (action === 'entry') {
@@ -5329,10 +5399,18 @@ export async function startServer(options = {}) {
         try { tls.createSecureContext({ cert: fs.readFileSync(path.resolve(next.certFile), 'utf8'), key: fs.readFileSync(path.resolve(next.keyFile), 'utf8') }); }
         catch (e) { return send(res, 400, { ok: false, error: 'bad-cert-or-key:' + String(e && e.message || e).slice(0, 80) }); }
       }
+      // R179：手机端口独立证书（可选增强）。只填一个＝配置错误；两个都填就必须真能加载，否则拒绝保存。
+      // 两个都留空＝清除，回到"全端口共用主证书"（旧版行为）。
+      const mcf = String(next.mobileCertFile || '').trim(), mkf = String(next.mobileKeyFile || '').trim();
+      if ((mcf && !mkf) || (!mcf && mkf)) return send(res, 400, { ok: false, error: 'mobile-cert-and-key-required' });
+      if (mcf && mkf) {
+        try { tls.createSecureContext({ cert: fs.readFileSync(path.resolve(mcf), 'utf8'), key: fs.readFileSync(path.resolve(mkf), 'utf8') }); }
+        catch (e) { return send(res, 400, { ok: false, error: 'bad-mobile-cert-or-key:' + String(e && e.message || e).slice(0, 80) }); }
+      }
       const prevTls = cfg.tls;
       cfg.tls = next;
       if (!saveCfg()) { cfg.tls = prevTls; return send(res, 500, { ok: false, error: 'persist-failed' }); }
-      log('INFO', `TLS 配置已保存 mode=${next.mode} allowPlaintext=${next.allowPlaintext}（需重启生效）`);
+      log('INFO', `TLS 配置已保存 mode=${next.mode} allowPlaintext=${next.allowPlaintext} 手机独立证书=${mcf && mkf ? '已配置' : '未配置'}（需重启生效）`);
       return send(res, 200, { ok: true, tls: tlsPublicView(), restartRequired: true });
     }
     if (req.method === 'GET' && p === '/api/admin/credentials') {
@@ -5877,11 +5955,18 @@ export async function startServer(options = {}) {
     try { fs.mkdirSync(TLS_DIR, { recursive: true }); fs.writeFileSync(TICKET_FILE, ticketKeys, { mode: 0o600 }); } catch { /* 写失败用内存随机（重启后客户端重新握手，功能无损） */ }
   }
   const httpSrv = http.createServer(requestListener);
+  const tlsOpts = { minVersion: 'TLSv1.2', handshakeTimeout: 10_000, ticketKeys, sessionTimeout: 3600 };
   const httpsSrv = tlsInfo
-    ? https.createServer({ key: tlsInfo.keyPem, cert: tlsInfo.certPem, minVersion: 'TLSv1.2', handshakeTimeout: 10_000, ticketKeys, sessionTimeout: 3600 }, requestListener)
+    ? https.createServer({ key: tlsInfo.keyPem, cert: tlsInfo.certPem, ...tlsOpts }, requestListener)
+    : null;
+  // R179（C1-a）：手机端口可以用**另一张证书**。全端口共用一个 httpsSrv 时做不到"只给 57577 换受信证书"，
+  // 而换主证书会同时换掉所有端口，打断出厂内置 pin（BUILTIN_EXPAND_PEERS 硬编码 dht2/dht 的 :58588 指纹）。
+  // 这里为手机端口单建一个 TLS server，其它端口一律仍走 httpsSrv ⇒ 主证书指纹不变。
+  const httpsSrvMobile = mobileTlsInfo
+    ? https.createServer({ key: mobileTlsInfo.keyPem, cert: mobileTlsInfo.certPem, ...tlsOpts }, requestListener)
     : null;
   // R135f：keep-alive 超时调大（Node 默认 5s 与管理页 5s 轮询撞车 → 连接刚被关闭就被复用 → ECONNRESET → 管理页「端口读取失败: Failed to fetch」）
-  for (const s of [httpSrv, httpsSrv]) {
+  for (const s of [httpSrv, httpsSrv, httpsSrvMobile]) {
     if (!s) continue;
     s.keepAliveTimeout = 30_000;
     s.headersTimeout = 31_000;
@@ -5937,7 +6022,7 @@ export async function startServer(options = {}) {
   function writeHandshakeOk(socket, req) {
     try { writeHandshake(socket, req); socket.__wsHandshaked = true; return true; } catch { return false; }
   }
-  for (const s of [httpSrv, httpsSrv]) {
+  for (const s of [httpSrv, httpsSrv, httpsSrvMobile]) {
     if (!s) continue;
     s.on('upgrade', (req, socket, head) => {
       // 隧道不需要预读数据；若有前置字节直接丢弃（帧泵从握手后第一帧开始）
@@ -5954,7 +6039,7 @@ export async function startServer(options = {}) {
   /** R162：显式跟踪分流器 accept 的全部连接——Node 的 server.closeAllConnections 覆盖不到「注入」连接，
    * 否则 keep-alive 连接在 close() 后仍活着，同数据目录重启会被 probe 误判「已有实例在运行」。 */
   const liveConns = new Set();
-  function makeSrv() {
+  function makeSrv(port) {
     const srv = net.createServer((socket) => {
       socket.on('error', () => { /* 连接级错误不影响服务 */ });
       socket.setTimeout(10_000, () => socket.destroy()); // 首字节慢连接（Slowloris）硬超时
@@ -5963,7 +6048,9 @@ export async function startServer(options = {}) {
         if (!buf || !buf.length) { socket.destroy(); return; }
         socket.pause();
         socket.unshift(buf);
-        const target = buf[0] === 0x16 && httpsSrv ? httpsSrv : httpSrv;
+        // R179：手机端口若配了独立证书就走它自己的 TLS server，其它端口一律走主证书。
+        const tlsSrv = port === MOBILE_PORT && httpsSrvMobile ? httpsSrvMobile : httpsSrv;
+        const target = buf[0] === 0x16 && tlsSrv ? tlsSrv : httpSrv;
         target.emit('connection', socket);
         process.nextTick(() => { try { socket.resume(); } catch { /* noop */ } });
       });
@@ -5996,7 +6083,7 @@ export async function startServer(options = {}) {
   async function startPort(port) {
     const cur = portStates.get(port);
     if (cur && cur.srv) { try { cur.srv.close(); } catch { /* noop */ } }
-    const srv = makeSrv();
+    const srv = makeSrv(port);
     const r = await new Promise((resolve) => {
       const onErr = (e) => { srv.off('listening', onOk); resolve({ ok: false, code: e && e.code, msg: String((e && e.message) || e) }); };
       const onOk = () => { srv.off('error', onErr); resolve({ ok: true }); };
@@ -6252,8 +6339,10 @@ export async function startServer(options = {}) {
     try { saveSecurity(); } catch { /* noop */ }
     try { httpSrv.close(); } catch { /* noop */ }
     try { if (httpsSrv) httpsSrv.close(); } catch { /* noop */ }
+    try { if (httpsSrvMobile) httpsSrvMobile.close(); } catch { /* noop */ }
     try { httpSrv.closeAllConnections && httpSrv.closeAllConnections(); } catch { /* noop */ }
     try { if (httpsSrv && httpsSrv.closeAllConnections) httpsSrv.closeAllConnections(); } catch { /* noop */ }
+    try { if (httpsSrvMobile && httpsSrvMobile.closeAllConnections) httpsSrvMobile.closeAllConnections(); } catch { /* noop */ }
     await Promise.all([...portStates.values()].map((st) => new Promise((resolve) => {
       const fin = () => resolve();
       if (st.srv) { try { st.srv.close(fin); } catch { fin(); } } else fin();

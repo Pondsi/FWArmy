@@ -224,6 +224,8 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
       <label class="f" title="用户证书模式：证书文件绝对路径（PEM 全链）" data-i18n="tls.certPath">用户证书 cert 路径<input id="tlsCert" placeholder="C:\\certs\\fullchain.pem"></label>
       <label class="f" title="用户证书模式：私钥文件绝对路径" data-i18n="tls.keyPath">用户私钥 key 路径<input id="tlsKey" placeholder="C:\\certs\\privkey.pem"></label>
       <label class="f" title="自签证书额外包含的主机名（逗号分隔），供客户端按域名校验" data-i18n="tls.hosts">自签证书额外主机名（逗号分隔）<input id="tlsHosts" placeholder="relay.example.com"></label>
+      <label class="f" title="只给手机专用端口 57577 用的证书（PEM 全链）。留空＝全端口共用主证书。换它不会改动其它端口的指纹，已固定指纹的对端不受影响" data-i18n="tls.mobileCertPath">手机端口证书 cert 路径（仅 57577）<input id="tlsMobileCert" placeholder="C:\\certs\\fullchain.pem"></label>
+      <label class="f" title="只给手机专用端口 57577 用的私钥，必须与上面的证书配对；两个都填才生效" data-i18n="tls.mobileKeyPath">手机端口私钥 key 路径（仅 57577）<input id="tlsMobileKey" placeholder="C:\\certs\\privkey.pem"></label>
     </div>
     <div class="toolbar" style="margin-top:10px">
       <label class="f" style="flex-direction:row;align-items:center;gap:6px" title="允许非回环来源的明文业务请求（默认 426 拒绝；不建议开启）" data-i18n="tls.plain"><input id="tlsPlain" type="checkbox"> 允许非回环明文</label>
@@ -231,6 +233,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
       <button id="tlsRegen" title="重新生成自签证书（旧指纹作废，客户端需重新固定）" data-i18n="tls.regen">重新生成自签证书…</button>
     </div>
     <div class="hint" id="tlsHint">当前指纹：—</div>
+    <div class="hint" id="tlsMobileHint">手机端口证书：—</div>
     <div id="acmeBox" hidden>
       <div class="banner" style="margin-top:12px">
         <h3 data-i18n="ac.warnTitle">切换到 ACME 后证书指纹会改变</h3>
@@ -719,7 +722,7 @@ const I18N = {
 'ar.title':'自动重启定时器：到点自动重启服务器；重启后按间隔时间自动算出下次重启时间','ar.enable':'自动重启','ar.interval':'间隔（小时）','ar.next':'下次重启时间','ar.approx':'≈ 约 {d} 天','ar.state':'下次重启时间：{t}（距离现在约 {d} 天）','ar.short':'下次：{d}天','ar.disabled':'自动重启未启用','ar.needNext':'请选择下次重启时间（24 小时制，精准到分）',
 'firstrun.title':'旧版遗留凭据待保存','firstrun.desc':'把它填进 WArmy 客户端的「服务器凭据」即可。明文只在本机显示；保存后请点下面的按钮，服务器会删除明文引导文件。','firstrun.ack':'我已保存，删除明文',
 'ov.usage':'用量汇总','ov.creds':'凭据与用量','add.title':'附加内容（会话提示消息）','add.save':'保存内容库','cfg.global':'全局默认','cfg.ratePerMin':'每分钟次数（不可不限）','cfg.bytesPerMin':'每分钟流量（MB，不可不限）','cfg.dailyReq':'每日次数（0=不限）','cfg.dailyBytes':'每日流量（MB，0=不限）','cfg.monthlyReq':'每月次数（0=不限）','cfg.monthlyBytes':'每月流量（MB，0=不限）','cfg.totalReq':'总次数（0=不限）','cfg.totalBytes':'总流量（MB，0=不限）','cfg.yearlyBytes':'每年流量（MB，0=不限）','cfg.env':'单信封上限（KB）','cfg.queue':'每收件人队列上限','cfg.ttl':'在线 TTL（秒）','cfg.accept':'接受新投递','btn.saveCfg':'保存设置','btn.reprobeIp':'重新探测公网 IP',
-'tls.title':'TLS / 证书','tls.selfsigned':'自签证书 + 指纹固定（默认）','tls.usercert':'用户证书（CA 校验证书链）','tls.off':'关闭 TLS（危险）','tls.certPath':'用户证书 cert 路径','tls.keyPath':'用户私钥 key 路径','tls.hosts':'自签证书额外主机名（逗号分隔）','tls.plain':'允许非回环明文','tls.save':'保存（需重启）','tls.regen':'重新生成自签证书…',
+'tls.title':'TLS / 证书','tls.selfsigned':'自签证书 + 指纹固定（默认）','tls.usercert':'用户证书（CA 校验证书链）','tls.off':'关闭 TLS（危险）','tls.certPath':'用户证书 cert 路径','tls.keyPath':'用户私钥 key 路径','tls.hosts':'自签证书额外主机名（逗号分隔）','tls.plain':'允许非回环明文','tls.save':'保存（需重启）','tls.regen':'重新生成自签证书…','tls.mobileCertPath':'手机端口证书 cert 路径（仅 57577）','tls.mobileKeyPath':'手机端口私钥 key 路径（仅 57577）','tls.mobileHintNone':'手机端口证书：未配置（全端口共用主证书）','tls.mobileHintActive':'手机端口 {p} 已用独立证书（指纹 {f}…），其它端口仍用主证书','tls.mobileHintFallback':'手机端口独立证书未生效（{e}），已回落主证书：手机 wss 不受信，明文 ws:// 仍可用',
 'sec.title':'消息安全','sec.gc':'清理过期条目','sec.clear':'清空黑名单…','sec.boundary':'安全边界',
 'ex.out':'扩网 · 我连接别人','ex.name':'名称（可选）','ex.cred':'对方的被扩网凭据','ex.tlsPin':'TLS 自签 + 指纹固定（推荐）','ex.tlsVerify':'TLS 用户证书（校验证书链）','ex.tlsOff':'明文 HTTP（仅回环/VPN）','ex.fp':'证书指纹（可留空，添加后点「识别指纹」）','ex.in':'F中继 · 别人连接我','ex.gen':'生成接入凭据','ex.inState.loading':'加载中…',
 
@@ -763,7 +766,7 @@ const I18N = {
 'ar.title':'Auto-restart timer: restarts the server at the scheduled time; the next time is recomputed from the interval after each restart','ar.enable':'Auto restart','ar.interval':'Interval (hours)','ar.next':'Next restart time','ar.approx':'≈ {d} days','ar.state':'Next restart: {t} (≈{d} days from now)','ar.short':'Next: {d}d','ar.disabled':'Auto restart disabled','ar.needNext':'Pick a next restart time (24-hour, to the minute)',
 'firstrun.title':'Legacy credential pending','firstrun.desc':'Paste it into WArmy client server settings. Plaintext shows only here; after saving click the button below and the server deletes the plaintext file.','firstrun.ack':'Saved - delete plaintext',
 'ov.usage':'Usage summary','ov.creds':'Credentials & usage','add.title':'Addition (session prompt messages)','add.save':'Save library','cfg.global':'Global defaults','cfg.ratePerMin':'Per-minute requests (must be >0)','cfg.bytesPerMin':'Per-minute MB (must be >0)','cfg.dailyReq':'Daily requests (0=unlimited)','cfg.dailyBytes':'Daily MB (0=unlimited)','cfg.monthlyReq':'Monthly requests (0=unlimited)','cfg.monthlyBytes':'Monthly MB (0=unlimited)','cfg.totalReq':'Total requests (0=unlimited)','cfg.totalBytes':'Total MB (0=unlimited)','cfg.yearlyBytes':'Yearly MB (0=unlimited)','cfg.env':'Envelope max (KB)','cfg.queue':'Queue per recipient','cfg.ttl':'Online TTL (seconds)','cfg.accept':'Accept new deliveries','btn.saveCfg':'Save settings','btn.reprobeIp':'Re-probe public IP',
-'tls.title':'TLS / Certificate','tls.selfsigned':'Self-signed + fingerprint pinning (default)','tls.usercert':'User certificate (CA chain)','tls.off':'Disable TLS (dangerous)','tls.certPath':'User cert path','tls.keyPath':'User private key path','tls.hosts':'Extra hostnames for self-signed cert (comma separated)','tls.plain':'Allow plaintext from non-loopback','tls.save':'Save (restart required)','tls.regen':'Regenerate self-signed cert…',
+'tls.title':'TLS / Certificate','tls.selfsigned':'Self-signed + fingerprint pinning (default)','tls.usercert':'User certificate (CA chain)','tls.off':'Disable TLS (dangerous)','tls.certPath':'User cert path','tls.keyPath':'User private key path','tls.hosts':'Extra hostnames for self-signed cert (comma separated)','tls.plain':'Allow plaintext from non-loopback','tls.save':'Save (restart required)','tls.regen':'Regenerate self-signed cert…','tls.mobileCertPath':'Phone-port cert path (57577 only)','tls.mobileKeyPath':'Phone-port key path (57577 only)','tls.mobileHintNone':'Phone-port certificate: not configured (all ports share the main certificate)','tls.mobileHintActive':'Phone port {p} uses its own certificate (fingerprint {f}…); other ports keep the main certificate','tls.mobileHintFallback':'Phone-port certificate not active ({e}); fell back to the main certificate: phone wss is untrusted, plaintext ws:// still works',
 'sec.title':'Message security','sec.gc':'Clean expired entries','sec.clear':'Clear blacklist…','sec.boundary':'Security boundary',
 'ex.out':'Expand · I connect to others','ex.name':'Name (optional)','ex.cred':'Their inbound expand credential','ex.tlsPin':'TLS self-signed + fingerprint pinning (recommended)','ex.tlsVerify':'TLS user certificate (CA chain)','ex.tlsOff':'Plain HTTP (loopback/VPN only)','ex.fp':'Cert fingerprint (optional; click Identify after adding)','ex.in':'F-relay · Others connect to me','ex.gen':'Generate inbound credential','ex.inState.loading':'Loading…',
 
@@ -1685,7 +1688,7 @@ function switchTab(name) {
   if (name === 'logs') loadLogs();
   if (name === 'expand' || name === 'frelay') loadExpand();
   if (name === 'tunnel') loadTunnels();
-  if (name === 'overview') { loadAcme(); loadBlacklist(); }
+  if (name === 'overview') { loadAcme(); loadMobileCert(); loadBlacklist(); }
   if (name === 'dht') loadDht();
   if (name === 'update') loadUpdate();
   if (name === 'ports') loadPorts();
@@ -2171,7 +2174,7 @@ function renderPorts() {
       const btns = [];
       if (it.reserved) {
         // R178b：手机 Web 专用端口为固定保留项，不给暂停/删除/改入口按钮。
-        // R178d：**也不给强制启用**——force 会杀占用进程，同机时占用者可能是 WArmy 手机 web。
+        // R178d：**也不给强制启用**——force 会杀占用进程，同机时可能杀掉别的用户服务。
         if (it.status !== 'listening') btns.push(`<button class="sm good" data-pt-act="resume" data-port="${it.port}" data-pt-proto="${it.protocol}">${_t('btn.resume')}</button>`);
       } else if (it.main) {
         // R135：管理入口端口不可暂停/删除/强制启用，只能更改端口号
@@ -2355,6 +2358,32 @@ let AC = null, acDirty = false, acBusy = false, acSessionCred = null;
  * 'use strict' 下漏声明会让 #tlsMode 的 change 处理器第一行就抛 ReferenceError（整个 ACME 区块失效）。 */
 let tlsDirty = false;
 function acmeVisible() { return !!$('#tlsMode') && $('#tlsMode').value === 'acme'; }
+/* R179：手机端口独立证书。mcDirty 与 tlsDirty 同理——用户正在编辑时不要被 5 秒轮询覆盖。
+ * 状态行必须显示"是否真的生效"，回落主证书时不能静默（否则手机 wss 静默失败无从排查）。 */
+let mcDirty = false;
+['tlsMobileCert', 'tlsMobileKey'].forEach((id) => {
+  const el = $('#' + id);
+  if (el) el.addEventListener('input', () => { mcDirty = true; });
+});
+async function loadMobileCert() {
+  try {
+    const j = await api('/api/admin/tls');
+    const c = (j && j.config) || {}, m = (j && j.tls && j.tls.mobileCert) || null;
+    if (!mcDirty) {
+      const a = $('#tlsMobileCert'), b = $('#tlsMobileKey');
+      if (a && document.activeElement !== a) a.value = c.mobileCertFile || '';
+      if (b && document.activeElement !== b) b.value = c.mobileKeyFile || '';
+    }
+    const hint = $('#tlsMobileHint');
+    if (hint && m) {
+      hint.textContent = m.active
+        ? _t('tls.mobileHintActive').replace('{p}', String(m.port)).replace('{f}', String(m.fingerprint || '').slice(0, 16))
+        : (m.configured
+          ? _t('tls.mobileHintFallback').replace('{e}', String(m.error || 'unknown'))
+          : _t('tls.mobileHintNone'));
+    }
+  } catch { /* 轮询失败不影响其它区块 */ }
+}
 function syncAcmeProviderFields() {
   const dns = $('#acChallenge').value === 'dns-01';
   const prov = $('#acDnsProvider').value;
@@ -2503,6 +2532,8 @@ $('#tlsSave').addEventListener('click', async () => {
     mode,
     certFile: $('#tlsCert').value.trim(),
     keyFile: $('#tlsKey').value.trim(),
+    mobileCertFile: $('#tlsMobileCert').value.trim(),
+    mobileKeyFile: $('#tlsMobileKey').value.trim(),
     hostnames: $('#tlsHosts').value.split(',').map((x) => x.trim()).filter(Boolean),
     allowPlaintext: !!$('#tlsPlain').checked,
   };
@@ -2511,6 +2542,7 @@ $('#tlsSave').addEventListener('click', async () => {
   try {
     await api('/api/admin/tls', body);
     tlsDirty = false;
+    mcDirty = false;
     toast(_t('toast.tlsSaved'));
     await refresh();
   } catch (e) { toast(e.message, true); }
@@ -3581,7 +3613,7 @@ $('#credModal').addEventListener('click', (ev) => { if (ev.target === $('#credMo
 $('#tokenModal').addEventListener('click', (ev) => { if (ev.target === $('#tokenModal')) $('#tokenModal').classList.remove('open'); });
 
 if (!STATIC_MODE) { refresh().then(loadFirstRun); loadAddition(); } // R135m：静态预览模式跳过（演示数据已由 loadDemoView 填充）
-if (!STATIC_MODE) setInterval(() => { refresh(); if (activeTab === 'logs') loadLogs(); if (activeTab === 'expand' || activeTab === 'frelay') loadExpand(); if (activeTab === 'tunnel') loadTunnels(); if (activeTab === 'overview') loadAcme(); if (activeTab === 'dht') loadDht(); if (activeTab === 'ports') loadPorts(); if (activeTab === 'update') loadUpdate(); }, 5000);
+if (!STATIC_MODE) setInterval(() => { refresh(); if (activeTab === 'logs') loadLogs(); if (activeTab === 'expand' || activeTab === 'frelay') loadExpand(); if (activeTab === 'tunnel') loadTunnels(); if (activeTab === 'overview') { loadAcme(); loadMobileCert(); } if (activeTab === 'dht') loadDht(); if (activeTab === 'ports') loadPorts(); if (activeTab === 'update') loadUpdate(); }, 5000);
 if (STATIC_MODE) loadDemoView(); // 静态预览：填充演示数据（所有 let 声明之后执行）
 </script>
 </html>
