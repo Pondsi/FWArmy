@@ -34,8 +34,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.22/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.22/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.23/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.23/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -142,6 +142,8 @@ The phone port can also be given its **own** certificate (`tls.mobileCertFile` /
 ### About ACME
 
 ACME remains available but is **opt-in**; a domain is not required to run FWArmy. Note that switching the **main** certificate to ACME changes its fingerprint, and **every renewal changes it again**, so peers that pinned it must move to domain + system CA verification. The additive certificate above does **not** have this problem, because the main fingerprint never changes.
+
+Peer certificate changes are visible immediately: the identify call is trust discovery and always uses a **fresh connection**, because a reused keep-alive connection keeps the certificate negotiated at handshake time and would keep reporting an outdated fingerprint after the peer rotates. The pin-verified data path already opens a fresh connection and compares strictly.
 
 ## Update rules
 

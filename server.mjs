@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.22';
+export const VERSION = '0.8.23';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -572,7 +572,7 @@ async function rawHttpPool(o) {
   return await new Promise((resolve, reject) => {
     let fp = ent.fingerprint;
     const reqOpts = {
-      host, port, method: o.method || 'GET', path: o.path || '/', headers, agent: ent.agent, timeout: timeoutMs,
+      host, port, method: o.method || 'GET', path: o.path || '/', headers, agent: o.noPool ? false : ent.agent, timeout: timeoutMs,
     };
     if (secure) {
       reqOpts.minVersion = 'TLSv1.2';
@@ -601,9 +601,15 @@ async function rawHttpPool(o) {
     });
     if (secure) {
       req.on('socket', (sock) => {
-        if (sock && sock.encrypted) sock.once('secureConnect', () => {
-          try { fp = crypto.createHash('sha256').update(sock.getPeerCertificate().raw).digest('hex'); } catch { /* noop */ }
-        });
+        if (!sock || !sock.encrypted) return;
+        const read = () => {
+          try { const c = sock.getPeerCertificate(); if (c && c.raw) fp = crypto.createHash('sha256').update(c.raw).digest('hex'); } catch { /* noop */ }
+        };
+        // R185：**复用的 keep-alive 连接不会再触发 secureConnect**，必须立即读当前证书。
+        // 否则对端换证书后这里会一直返回缓存的旧指纹，误导 inspect/verify 调用方的信任判断
+        // （pin 路径每次新连接严格比对，不受影响）。
+        read();
+        sock.once('secureConnect', read);
       });
     }
     req.on('timeout', () => req.destroy(new Error('timeout')));
@@ -3383,7 +3389,7 @@ export async function startServer(options = {}) {
     if (base.mode === 'pin' && base.fingerprint && base.fingerprint.length !== 64) return { ok: false, error: 'bad-fingerprint' };
     return { ok: true, tls: base };
   }
-  async function peerCall(p, pth, { method = 'GET', payload, timeoutMs = UPSTREAM_TIMEOUT_MS, auth = true, tlsOverride = null, credential } = {}) {
+  async function peerCall(p, pth, { method = 'GET', payload, timeoutMs = UPSTREAM_TIMEOUT_MS, auth = true, tlsOverride = null, credential, noPool = false } = {}) {
     const t = tlsOverride || peerTls(p);
     const headers = {};
     const cred = credential !== undefined ? credential : peerCredential(p);
@@ -3393,7 +3399,7 @@ export async function startServer(options = {}) {
     }
     return await rawHttpRequest({
       host: p.host, port: p.port, path: pth, method, tls: t, headers,
-      body: payload === undefined ? '' : JSON.stringify(payload), timeoutMs,
+      body: payload === undefined ? '' : JSON.stringify(payload), timeoutMs, noPool,
     });
   }
 
@@ -5050,7 +5056,9 @@ export async function startServer(options = {}) {
       const item = expand.outbound.find((x) => x.id === String(j.id || ''));
       if (!item) return send(res, 404, { ok: false, error: 'not-found' });
       try {
-        const r = await peerCall(item, '/api/expand/identify', { auth: false, timeoutMs: 6000, tlsOverride: { ...peerTls(item), mode: 'inspect' } });
+        // R185：identify 是**信任发现**调用，必须用新连接——复用的 keep-alive 连接会继续用
+        // 握手时那张证书，对端热换证书后会一直报旧指纹，误导信任判断。
+        const r = await peerCall(item, '/api/expand/identify', { auth: false, timeoutMs: 6000, noPool: true, tlsOverride: { ...peerTls(item), mode: 'inspect' } });
         const out = r.json || {};
         item.lastTest = Date.now();
         item.lastTestOk = r.status === 200 && out.ok === true;
