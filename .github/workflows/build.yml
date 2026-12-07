@@ -41,17 +41,43 @@ jobs:
   # GitHub 托管的 macOS arm64 运行器会因容量不足出现「The job was not acquired by Runner of type
   # hosted even after multiple attempts」并被直接取消。实测（2026-12-03）：macos-15 与 macos-26 两个
   # 标签连续多次都拿不到运行器，xcode-27 可用；v0.8.3 也是靠重跑 xcode-27 才成功。
-  # 因此主构建未全绿时，这里等 5 分钟让容量恢复，再用同一个可用池重跑 arm64，产物同名覆盖上传，
-  # 使单次运行具备自愈能力，不再需要人工去 Actions 页面重跑作业。
+  #
+  # ★R186 修正一个结构性缺陷：原来把「等 5 分钟让容量恢复」写成 fallback job 内部的第一个 step，
+  # 但**必须先拿到 runner 才能执行到那个 step**。而本故障恰恰是**拿不到 runner**——job 在排队阶段
+  # 就被取消，永远走不到等待逻辑 ⇒ 缓解措施在它针对的故障下结构性不可达（2026-12-07 实测三次全取消）。
+  # 现在把等待**移到申请稀缺 runner 之前**：先在供给充足的 ubuntu 上等，再去排队 arm64。
+  arm64-capacity-wait:
+    name: wait for arm64 runner capacity
+    needs: build
+    if: ${{ always() && !cancelled() && needs.build.result != 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sleep before requesting a scarce runner
+        shell: bash
+        run: |
+          echo 'waiting 300s for hosted macOS arm64 capacity before queuing the retry'
+          sleep 300
+
   build-arm64-fallback:
     name: macos-arm64 (retry)
-    needs: build
+    needs: [build, arm64-capacity-wait]
     if: ${{ always() && !cancelled() && needs.build.result != 'success' }}
     uses: ./.github/workflows/build-platform.yml
     with:
       os: xcode-27
       platform: macos-arm64
-      wait_seconds: 300
+      wait_seconds: 0
+
+  # ★R186 标签多样性：两次都撞同一个稀缺池不改变成功率。第一个池仍失败时换一个池再试。
+  build-arm64-alt:
+    name: macos-arm64 (alt pool)
+    needs: [build, build-arm64-fallback]
+    if: ${{ always() && !cancelled() && needs.build.result != 'success' && needs.build-arm64-fallback.result != 'success' }}
+    uses: ./.github/workflows/build-platform.yml
+    with:
+      os: macos-14
+      platform: macos-arm64
+      wait_seconds: 0
 
   # Release publishing is wired up but off by default:
   #  - a tag push (v*) enters this job automatically and uploads to that tag's Release;
@@ -60,12 +86,12 @@ jobs:
   # the updater trusts only the GitHub Release asset digests - do not pretend a signing step exists.
   release:
     name: Publish GitHub Release
-    needs: [build, build-arm64-fallback]
-    # 主构建或 arm64 兜底任一成功即进入本作业；能否真的发布由下面的「四平台齐全」硬门决定，
+    needs: [build, build-arm64-fallback, build-arm64-alt]
+    # 主构建或任一 arm64 兜底成功即进入本作业；能否真的发布由下面的「四平台齐全」硬门决定，
     # 缺任一平台就在上传前失败，绝不发布残缺 Release。
     if: >-
       always() && !cancelled() &&
-      (needs.build.result == 'success' || needs.build-arm64-fallback.result == 'success') &&
+      (needs.build.result == 'success' || needs.build-arm64-fallback.result == 'success' || needs.build-arm64-alt.result == 'success') &&
       (startsWith(github.ref, 'refs/tags/v') ||
       (github.event_name == 'workflow_dispatch' && inputs.publish_release == true))
     runs-on: ubuntu-latest

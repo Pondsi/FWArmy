@@ -1,0 +1,149 @@
+name: crossbuild arm64 probe (experiment, never publishes)
+
+# ★R186 可行性实验：能否在 Linux 上交叉构建 macOS arm64 单文件产物，从而彻底摆脱
+# GitHub 托管 macOS arm64 运行器的容量依赖。
+#
+# 已知平台相关点（来自 build-sea.mjs）：
+#   1) SEA 基座 = 当前运行的 Node 可执行文件（fs.copyFileSync(process.execPath, …)）
+#   2) postject 注入需要 --macho-segment-name NODE_SEA（postject 是纯 JS，跨平台可跑）
+#   3) macOS 需要 ad-hoc 签名（codesign --sign -），codesign 是 macOS 专有工具
+# blob 生成（node --experimental-sea-config）与平台无关。
+#
+# ⚠ 本 workflow 只做实验与取证：
+#   - 只允许 workflow_dispatch，绝不参与 tag 发布，绝不上传 Release；
+#   - **即使产出看起来正常，也不能据此认为产物可在 Apple Silicon 上运行**——
+#     最终执行验证必须在真实 arm64 macOS 上做，本实验做不到，结论必须如实标注。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: cross-build macos-arm64 on linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.20.0'
+
+      - name: Install pinned build dependencies
+        run: npm ci
+
+      - name: Build platform-independent SEA blob
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .build
+          npx --yes esbuild@0.25.0 sea-main.mjs --bundle --platform=node --format=cjs --target=node20 --outfile=.build/sea-main.cjs --log-level=warning
+          node -e "
+            const fs=require('fs');
+            fs.writeFileSync('.build/sea-config.json', JSON.stringify({
+              main: '.build/sea-main.cjs', mainFormat: 'commonjs', output: '.build/sea-prep.blob',
+              disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false,
+              assets: { 'admin.html':'admin.html','logo.svg':'assets/logo.svg','help.html':'help.html','fwarmy-tray.ps1':'fwarmy-tray.ps1' }
+            }, null, 2));
+          "
+          node --experimental-sea-config .build/sea-config.json
+          test -f .build/sea-prep.blob
+          ls -la .build/sea-prep.blob
+
+      - name: Fetch official macOS arm64 Node base binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .cross
+          curl -fsSL -o .cross/node.tar.gz https://nodejs.org/dist/v24.20.0/node-v24.20.0-darwin-arm64.tar.gz
+          tar -xzf .cross/node.tar.gz -C .cross
+          cp .cross/node-v24.20.0-darwin-arm64/bin/node .cross/FWArmy
+          file .cross/FWArmy
+          shasum -a 256 .cross/FWArmy
+
+      - name: Inject SEA blob into the arm64 Mach-O
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --yes postject@1.0.0-alpha.6 .cross/FWArmy NODE_SEA_BLOB .build/sea-prep.blob \
+            --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2 \
+            --macho-segment-name NODE_SEA
+          file .cross/FWArmy
+          ls -la .cross/FWArmy
+
+      - name: Look for a Linux-capable ad-hoc signer
+        id: signer
+        shell: bash
+        run: |
+          set +e
+          echo '=== which ==='
+          for t in codesign ldid llvm-codesign sigtool rcodesign; do
+            printf '%s: ' "$t"; command -v "$t" || echo '(absent)'
+          done
+          echo '=== try apt ldid ==='
+          sudo apt-get update -qq >/dev/null 2>&1
+          sudo apt-get install -y -qq ldid >/dev/null 2>&1
+          command -v ldid && echo 'LDID_AVAILABLE=yes' || echo 'LDID_AVAILABLE=no'
+          echo '=== try cargo apple-codesign (rcodesign) ==='
+          command -v cargo >/dev/null 2>&1 && echo 'cargo present' || echo 'cargo absent'
+          echo 'available=none' > /dev/null
+          if command -v ldid >/dev/null 2>&1; then echo 'kind=ldid' >> "$GITHUB_OUTPUT";
+          elif command -v rcodesign >/dev/null 2>&1; then echo 'kind=rcodesign' >> "$GITHUB_OUTPUT";
+          else echo 'kind=none' >> "$GITHUB_OUTPUT"; fi
+
+      - name: Attempt ad-hoc signature (if a signer exists)
+        shell: bash
+        run: |
+          set +e
+          if command -v ldid >/dev/null 2>&1; then
+            ldid -S .cross/FWArmy && echo 'LDID_SIGN_OK' || echo 'LDID_SIGN_FAILED'
+          elif command -v rcodesign >/dev/null 2>&1; then
+            rcodesign sign --adhoc .cross/FWArmy && echo 'RCODESIGN_OK' || echo 'RCODESIGN_FAILED'
+          else
+            echo 'NO_LINUX_SIGNER_AVAILABLE'
+          fi
+          exit 0
+
+      - name: Inspect Mach-O for LC_CODE_SIGNATURE
+        shell: bash
+        run: |
+          node -e "
+            const fs=require('fs');
+            const b=fs.readFileSync('.cross/FWArmy');
+            const magic=b.readUInt32BE(0);
+            const is64 = magic===0xfeedfacf;
+            console.log('magic=0x'+magic.toString(16)+' is64='+is64);
+            if(!is64){console.log('NOT_MACHO_64');process.exit(0)}
+            const ncmds=b.readUInt32LE(16);
+            let off=32, found=false;
+            for(let i=0;i<ncmds;i++){
+              const cmd=b.readUInt32LE(off), size=b.readUInt32LE(off+4);
+              if(cmd===0x1d){found=true;console.log('LC_CODE_SIGNATURE present at '+off);}
+              if(cmd===0x19){console.log('LC_SEGMENT_64 name='+b.slice(off+8,off+24).toString('latin1').replace(/\0.*$/,''));}
+              off+=size;
+            }
+            console.log('HAS_CODE_SIGNATURE='+found);
+            console.log('bytes='+b.length);
+          "
+
+      - name: Honest conclusion
+        shell: bash
+        run: |
+          echo '=============================================================='
+          echo 'This probe shows whether a Linux runner can PRODUCE an arm64'
+          echo 'Mach-O with an injected SEA blob and (maybe) an ad-hoc signature.'
+          echo ''
+          echo 'IT DOES NOT PROVE THE BINARY RUNS ON APPLE SILICON.'
+          echo 'Execution verification requires a real arm64 macOS machine,'
+          echo 'which this probe does not have. Do not ship cross-built'
+          echo 'artifacts until that execution check has been done.'
+          echo '=============================================================='
+
+      - name: Upload probe artifact (never a Release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossbuild-arm64-probe
+          path: .cross/FWArmy
+          if-no-files-found: warn
+          retention-days: 7
