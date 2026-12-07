@@ -34,8 +34,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.20/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.20/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.21/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.21/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -130,6 +130,8 @@ Click **Cert file** then **Key file**, left of the auto-restart toggle, and pick
 | **By IP / no SNI** (pinned-fingerprint clients) | the original one, **fingerprint unchanged** |
 
 Credentials, tunnel pairings and the instance identity are unaffected. Selection happens per handshake, so you can add or remove the certificate at any time without restarting and without disturbing established connections. **Remove cert** appears once one is added. A self-signed upload is reported as self-signed — it is not presented as trusted.
+
+**Wildcard certificates are supported** (`*.example.com`): per RFC 6125 they match **exactly one label** — `a.example.com` matches, while `a.b.example.com` and the bare `example.com` do not and fall back to the original certificate.
 
 The phone port can also be given its **own** certificate (`tls.mobileCertFile` / `tls.mobileKeyFile`), leaving the main certificate untouched.
 

@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.20';
+export const VERSION = '0.8.21';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -2013,7 +2013,7 @@ export async function startServer(options = {}) {
       active: !!addedTlsInfo,
       fingerprint: addedTlsInfo ? addedTlsInfo.fingerprint : '',
       notAfter: addedTlsInfo ? addedTlsInfo.notAfter : '',
-      names: addedTlsInfo ? [...addedTlsInfo.names] : [],
+      names: addedTlsInfo ? [...addedTlsInfo.names, ...[...addedTlsInfo.wildcards].map((w) => '*.' + w)] : [],
       selfSigned: addedTlsInfo ? addedTlsInfo.selfSigned : false,
       error: addedTlsError,
       // 明确告诉使用者：附加证书不替换主证书，pin 客户端不受影响
@@ -3005,16 +3005,32 @@ export async function startServer(options = {}) {
       const x = new crypto.X509Certificate(certPem);
       if (new Date(x.validTo).getTime() <= Date.now()) throw new Error('cert-expired');
       const names = new Set();
-      for (const m of String(x.subjectAltName || '').matchAll(/DNS:([^,\s]+)/gi)) names.add(m[1].toLowerCase());
-      if (!names.size) { const cn = /CN=([^,]+)/.exec(String(x.subject || '')); if (cn) names.add(cn[1].trim().toLowerCase()); }
-      if (!names.size) throw new Error('cert-has-no-dns-name');
+      const wildcards = new Set();
+      for (const m of String(x.subjectAltName || '').matchAll(/DNS:([^,\s]+)/gi)) {
+        const n = m[1].toLowerCase();
+        // R183：通配证书（*.example.com）必须按 RFC 6125 匹配**恰好一级**子域，
+        // 否则最常见的通配证书永远命中不了 SNI，装上去也不生效。
+        if (n.startsWith('*.')) wildcards.add(n.slice(2)); else names.add(n);
+      }
+      if (!names.size && !wildcards.size) { const cn = /CN=([^,]+)/.exec(String(x.subject || '')); if (cn) { const n = cn[1].trim().toLowerCase(); if (n.startsWith('*.')) wildcards.add(n.slice(2)); else names.add(n); } }
+      if (!names.size && !wildcards.size) throw new Error('cert-has-no-dns-name');
+      const matches = (n) => {
+        if (names.has(n)) return true;
+        for (const base of wildcards) {
+          if (n.endsWith('.' + base)) {
+            const prefix = n.slice(0, n.length - base.length - 1);
+            if (prefix && !prefix.includes('.')) return true; // 只允许一级，且不匹配裸域
+          }
+        }
+        return false;
+      };
       addedTlsInfo = {
-        certPem, keyPem, certPath, ctx, names,
+        certPem, keyPem, certPath, ctx, names, wildcards, matches,
         fingerprint: crypto.createHash('sha256').update(x.raw).digest('hex'),
         notAfter: x.validTo, selfSigned: x.issuer === x.subject,
         subjectAltName: String(x.subjectAltName || ''),
       };
-      log('INFO', `[tls] 附加证书已启用（指纹 ${addedTlsInfo.fingerprint.slice(0, 16)}…，域名 ${[...names].join(', ')}）；主证书与主指纹不变，已 pin 的对端不受影响`);
+      log('INFO', `[tls] 附加证书已启用（指纹 ${addedTlsInfo.fingerprint.slice(0, 16)}…，域名 ${[...names, ...[...wildcards].map((w) => '*.' + w)].join(', ')}）；主证书与主指纹不变，已 pin 的对端不受影响`);
       return addedTlsInfo;
     } catch (e) {
       addedTlsError = String((e && e.message) || e).slice(0, 200);
@@ -6117,7 +6133,7 @@ export async function startServer(options = {}) {
   const sniCallback = (servername, cb) => {
     try {
       const n = String(servername || '').toLowerCase();
-      if (addedTlsInfo && n && addedTlsInfo.names.has(n)) return cb(null, addedTlsInfo.ctx);
+      if (addedTlsInfo && n && addedTlsInfo.matches(n)) return cb(null, addedTlsInfo.ctx);
     } catch { /* 落到默认证书 */ }
     cb(null);
   };
