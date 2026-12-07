@@ -101,10 +101,18 @@ jobs:
         run: |
           set +e
           export PATH="$HOME/.cargo/bin:$PATH"
-          if command -v ldid >/dev/null 2>&1; then
+          if command -v rcodesign >/dev/null 2>&1; then
+            echo '=== rcodesign sign --help (authoritative flags, do not guess) ==='
+            rcodesign sign --help 2>&1 | head -60
+            echo '=== try --code-signature-flags adhoc ==='
+            if rcodesign sign --code-signature-flags adhoc .cross/FWArmy 2>&1 | tail -5; then
+              echo 'RCODESIGN_ADHOC_OK'
+            else
+              echo '=== fallback: plain sign (no cert => ad-hoc) ==='
+              rcodesign sign .cross/FWArmy 2>&1 | tail -5 && echo 'RCODESIGN_PLAIN_OK' || echo 'RCODESIGN_FAILED'
+            fi
+          elif command -v ldid >/dev/null 2>&1; then
             ldid -S .cross/FWArmy && echo 'LDID_SIGN_OK' || echo 'LDID_SIGN_FAILED'
-          elif command -v rcodesign >/dev/null 2>&1; then
-            rcodesign sign --adhoc .cross/FWArmy && echo 'RCODESIGN_OK' || echo 'RCODESIGN_FAILED'
           else
             echo 'NO_LINUX_SIGNER_AVAILABLE'
           fi
