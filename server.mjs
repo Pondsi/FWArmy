@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.26';
+export const VERSION = '0.8.27';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -220,10 +220,11 @@ const DEFAULTS = {
   autorestart: { enabled: false, intervalHours: 24, nextAt: 0 },
 };
 const CONFIG_RANGES = {
-  // 上限 1000/分：在线表 ren 只按"10 分钟空闲"清理，攻击者用互不相同的收件人注册即可把
-  // ren 撑到 ratePerMin × 600 条。旧上限 1,000,000 ⇒ 稳态 6 亿条。1000 ⇒ 最坏 60 万条。
-  // 这仍不是硬上限（真正封顶需要给 ren 加 LRU 硬上限），但把最坏情况压到可承受范围。
-  ratePerMin: [1, 1000],
+  // 上限 5000/分：在线表 ren 只按"10 分钟空闲"清理，攻击者用互不相同的收件人注册即可把
+  // ren 撑到 ratePerMin × 600 条。旧上限 1,000,000 ⇒ 稳态 6 亿条。5000 ⇒ 最坏 300 万条。
+  // 5000 是下限：真机压测要在不限速的前提下打 4000 条/分，1000 会让压测凭据建不出来。
+  // 这仍不是硬上限（真正封顶需要给 ren 加 LRU 硬上限），只是把最坏情况压到可承受范围。
+  ratePerMin: [1, 5000],
   bytesPerMin: [1, 10 * 1024 * 1024 * 1024],
   dailyRequests: [0, Number.MAX_SAFE_INTEGER],
   monthlyRequests: [0, Number.MAX_SAFE_INTEGER],
