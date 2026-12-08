@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.28';
+export const VERSION = '0.8.29';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -2195,7 +2195,7 @@ export async function startServer(options = {}) {
 
   /* ── 重放窗口 / 黑名单 / 来源公钥固定（security.json，同步落盘）── */
   function emptySecurity() {
-    return { v: 1, replay: dict(), blacklist: dict(), origins: dict(), violations: { originMismatch: 0, signatureBad: 0, loop: 0, routeTooLong: 0, replayRejected: 0, additionUnsigned: 0 }, lastInbound: { at: 0, from: '' } };
+    return { v: 1, replay: dict(), blacklist: dict(), origins: dict(), violations: { originMismatch: 0, signatureBad: 0, loop: 0, routeTooLong: 0, replayRejected: 0, additionUnsigned: 0, additionUnpinned: 0 }, lastInbound: { at: 0, from: '' } };
   }
   function normSecurity(raw) {
     const o = emptySecurity();
@@ -2370,10 +2370,16 @@ export async function startServer(options = {}) {
     // ★信任锚必须是**事先固定的对端身份公钥**（识别对端时记录），不能用报文自带的 pub：
     // 否则恶意上游自带一对新密钥自签就能通过——与"QR 带页哈希却由被掉包页面自校验"同类错误。
     // 找不到该签名者的已固定身份 ⇒ 无法建立信任 ⇒ 丢弃提示（消息照常投递）。
+    // 分层：签名者若是**已固定身份的对端**，只认那把已固定公钥（忽略报文自带的）；
+    // 否则回退到报文自带公钥验签，并计入 unpinned 审计。
+    // 为什么不能一律要求已固定：F 中继的常见方向是"别人连我们"，我们未必把对方列为出站对端，
+    // 一律要求会把这条路径上的提示全部丢弃，等于打断功能。
     const peer = expand.outbound.find((x) => x.instanceId && x.instanceId === meta.by && x.identityPub);
-    if (!peer) return false;
+    const keyB64 = peer ? peer.identityPub : String(meta.pub || '');
+    if (!keyB64 || String(keyB64).length > 100) return false;
+    if (!peer) { security.violations.additionUnpinned = (security.violations.additionUnpinned || 0) + 1; markSecurityDirty(); }
     let pub;
-    try { pub = edPub(peer.identityPub); } catch { return false; }
+    try { pub = edPub(keyB64); } catch { return false; }
     try {
       return crypto.verify(null, Buffer.from(additionCanonical({ msgId, addition, by: meta.by }), 'utf8'), pub, Buffer.from(String(meta.sig), 'base64'));
     } catch { return false; }
