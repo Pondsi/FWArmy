@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.27';
+export const VERSION = '0.8.28';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -220,11 +220,12 @@ const DEFAULTS = {
   autorestart: { enabled: false, intervalHours: 24, nextAt: 0 },
 };
 const CONFIG_RANGES = {
-  // 上限 5000/分：在线表 ren 只按"10 分钟空闲"清理，攻击者用互不相同的收件人注册即可把
-  // ren 撑到 ratePerMin × 600 条。旧上限 1,000,000 ⇒ 稳态 6 亿条。5000 ⇒ 最坏 300 万条。
-  // 5000 是下限：真机压测要在不限速的前提下打 4000 条/分，1000 会让压测凭据建不出来。
+  // 上限 10000/分：在线表 ren 只按"10 分钟空闲"清理，攻击者用互不相同的收件人注册即可把
+  // ren 撑到 ratePerMin × 600 条。旧上限 1,000,000 ⇒ 稳态 6 亿条。10000 ⇒ 最坏 600 万条。
+  // 取值依据是**实测需求**：真机验收第 2 轮要在不限速的前提下打 6000 条/分（ROUND===2 时 N=6000），
+  // 1000 与 5000 都撞过它（分别导致压测凭据建不出来、200 占比只有 83%）。
   // 这仍不是硬上限（真正封顶需要给 ren 加 LRU 硬上限），只是把最坏情况压到可承受范围。
-  ratePerMin: [1, 5000],
+  ratePerMin: [1, 10000],
   bytesPerMin: [1, 10 * 1024 * 1024 * 1024],
   dailyRequests: [0, Number.MAX_SAFE_INTEGER],
   monthlyRequests: [0, Number.MAX_SAFE_INTEGER],
@@ -843,6 +844,9 @@ function normOutbound(raw) {
     createdAt: Number(raw.createdAt) || Date.now(),
     lastTest: Number(raw.lastTest) || 0,
     lastTestOk: raw.lastTestOk === true,
+    // 对端身份（识别对端时记录）：附加内容验签的**信任锚**，不能用报文自带的公钥。
+    instanceId: String(raw.instanceId || '').slice(0, 64),
+    identityPub: String(raw.identityPub || '').slice(0, 100),
   };
 }
 function normExpand(raw) {
@@ -2138,6 +2142,7 @@ export async function startServer(options = {}) {
           trusted: t.mode !== 'pin' || t.fingerprint.length === 64,
           addrFrom: p.addrFrom || 'manual', // 'credential' = 地址来自凭证；'manual' = 手填
           createdAt: p.createdAt, lastTest: p.lastTest, lastTestOk: p.lastTestOk,
+          instanceId: p.instanceId || '', identityPub: p.identityPub || '',
           credentialMasked: p.credential ? ('••••' + String(p.hint || '')) : '',
           stats: perOutbound[p.id] || sideView(emptySide()),
         };
@@ -2359,11 +2364,16 @@ export async function startServer(options = {}) {
   }
   /** 校验附加内容的来源签名；任何一项缺失或验签失败都判为不可信。 */
   function verifyAddition(msgId, addition, meta) {
-    if (!addition || !meta || !meta.by || !meta.pub || !meta.sig) return false;
-    if (String(meta.by).length > 64 || String(meta.pub).length > 100 || String(meta.sig).length > 128) return false;
+    if (!addition || !meta || !meta.by || !meta.sig) return false;
+    if (String(meta.by).length > 64 || String(meta.sig).length > 128) return false;
     if (meta.by === expand.instanceId) return false; // 不接受"自己给自己签"的入站声明
+    // ★信任锚必须是**事先固定的对端身份公钥**（识别对端时记录），不能用报文自带的 pub：
+    // 否则恶意上游自带一对新密钥自签就能通过——与"QR 带页哈希却由被掉包页面自校验"同类错误。
+    // 找不到该签名者的已固定身份 ⇒ 无法建立信任 ⇒ 丢弃提示（消息照常投递）。
+    const peer = expand.outbound.find((x) => x.instanceId && x.instanceId === meta.by && x.identityPub);
+    if (!peer) return false;
     let pub;
-    try { pub = edPub(meta.pub); } catch { return false; }
+    try { pub = edPub(peer.identityPub); } catch { return false; }
     try {
       return crypto.verify(null, Buffer.from(additionCanonical({ msgId, addition, by: meta.by }), 'utf8'), pub, Buffer.from(String(meta.sig), 'base64'));
     } catch { return false; }
@@ -3414,6 +3424,10 @@ export async function startServer(options = {}) {
 
   // ── 在线状态（内存）──
   const ren = new Map(); // did → { boxPub, lastSeen, queue: [{id, env, exp}] }
+  // 在线表硬上限。只靠 ratePerMin 上限是**间接**界（攻击者用互不相同的收件人注册即可撑大），
+  // 所以这里给一个真正的硬上限：到上限时淘汰最久未见的一条（连带队列记账），新注册仍受理。
+  const REN_MAX = Math.max(10, Number(process.env.FWARMY_REN_MAX) || 100_000);
+  let presenceEvicted = 0;
   const zaiXianTtl = () => Math.max(100, Number(cfg.presenceTtlMs) || 60_000);
   const shiJianOk = (ts) => { const n = Number(ts || 0); return !!n && Math.abs(Date.now() - n) <= 5 * 60_000; };
   const yanQianMing = (did, msg, sig) => {
@@ -4037,6 +4051,7 @@ export async function startServer(options = {}) {
       // 日志健康度：dropped>0 或 streamOpen=false 表示有行没写进 server.log（磁盘满/句柄失效），
       // 此前这个计数只增不读，运维无从发现日志已经悄悄停了。
       logging: { dropped: logDropped, streamOpen: !!logStream },
+      presence: { entries: ren.size, max: REN_MAX, evicted: presenceEvicted },
       update: updateSummary(),
     };
   }
@@ -5217,6 +5232,8 @@ export async function startServer(options = {}) {
         const out = r.json || {};
         item.lastTest = Date.now();
         item.lastTestOk = r.status === 200 && out.ok === true;
+        if (out.instanceId) item.instanceId = String(out.instanceId).slice(0, 64);
+        if (out.identityPub) item.identityPub = String(out.identityPub).slice(0, 100);
         if (!saveExpand()) return send(res, 500, { ok: false, error: 'persist-failed' });
         return send(res, 200, {
           ok: true, status: r.status, ms: r.ms,
@@ -6217,10 +6234,23 @@ export async function startServer(options = {}) {
         if (!yanQianMing(did, `register|${did}|${boxPub}|${ts}`, j.sig)) return fail(401, 'bad-signature');
         try { xPub(boxPub); } catch { return fail(400, 'bad-box-key'); }
         const jiu = ren.get(did);
+        if (!jiu && ren.size >= REN_MAX) {
+          let oldest = null, oldestSeen = Infinity;
+          for (const [k, v] of ren) { const s = v.lastSeen || 0; if (s < oldestSeen) { oldestSeen = s; oldest = k; } }
+          if (oldest !== null) {
+            const ev = ren.get(oldest);
+            if (ev) for (const x of ev.queue) { queuedBytes = Math.max(0, queuedBytes - Buffer.byteLength(x.env, 'utf8')); queuedCount = Math.max(0, queuedCount - 1); }
+            ren.delete(oldest);
+            presenceEvicted++;
+            if (presenceEvicted % 100 === 1) log('WARN', '在线表达到硬上限 ' + REN_MAX + '，已淘汰最久未见的来源（累计 ' + presenceEvicted + ' 条）');
+          }
+        }
         ren.set(did, { boxPub, lastSeen: Date.now(), queue: jiu ? jiu.queue : [] });
         // DHT 发现：注册即把「该客户端当前所在中继站 = 本站」签入 DHT（异步，失败只记日志）。
         if (cfg.dht.enabled && dhtNodes[0]) void dhtPublishLocator(did);
-        return reply(200, { ok: true, online: true });
+        // 回执带上本站身份：客户端可在**凭据认证通道内** TOFU 固定中继身份（WArmy R416 §3）。
+        // 字段名与 /api/expand/identify 一致：instanceId + identityPub（raw32 Ed25519，标准 base64）。
+        return reply(200, { ok: true, online: true, instanceId: expand.instanceId, identityPub: expand.identity.pub });
       }
       if (req.method === 'POST' && u.pathname === '/api/bye') {
         const did = String(j.did || ''), ts = Number(j.ts || 0);
@@ -6401,8 +6431,11 @@ export async function startServer(options = {}) {
         return;
       }
       if (u.pathname === '/api/tunnel/peer') {
+        // 先判封禁与 per-IP 限速，再写 101：否则远端可用任意 tid 强迫本端完成完整握手后才被拒。
+        const peerIp = String(socket.remoteAddress || '').slice(0, 80);
+        if (!tunnelHub.peerAdmit(peerIp)) return deny();
         if (!writeHandshakeOk(socket, req)) return deny();
-        tunnelHub.attachPeer({ tid, socket, ip: String(socket.remoteAddress || '').slice(0, 80) });
+        tunnelHub.attachPeer({ tid, socket, ip: peerIp });
         return;
       }
       return deny();

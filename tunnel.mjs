@@ -242,6 +242,15 @@ export class TunnelHub {
    * 浏览器 peer 接入。匿名可连（授权在应用层由配对码 + Noise 握手完成），
    * 因此这里必须做严格的枚举防护：限速 + 失败计数封禁 + **所有失败统一关闭码**。
    */
+  /** 握手**之前**的准入判定：封禁与 per-IP 限速。放在写 101 之前，避免远端用任意 tid
+   *  强迫本端完成一次完整 WS 握手后才被拒（握手本身也是资源）。只判不消费。 */
+  peerAdmit(ip) {
+    const cfg = this.cfg();
+    if (!this.enabled()) return false;
+    if (this._peerBanned(ip, cfg)) return false;
+    // 只判不消费：配额消费与失败计数仍留在 attachPeer，避免双计，也保持既有单元断言语义。
+    return this._peerRateOk(ip, cfg, false);
+  }
   attachPeer({ tid, socket, ip }) {
     const cfg = this.cfg();
     const fail = () => this._rejectPeer(socket, ip, cfg);
@@ -309,13 +318,13 @@ export class TunnelHub {
     return !!(e && e.bannedUntil && e.bannedUntil > this.now());
   }
 
-  _peerRateOk(ip, cfg) {
+  _peerRateOk(ip, cfg, consume = true) {
     const at = this.now();
     let e = this.peerIps.get(ip);
     if (!e) { e = { minute: 0, count: 0, fails: 0, bannedUntil: 0 }; this.peerIps.set(ip, e); }
     bumpMinute(e, at);
     if (e.count >= cfg.peerIpPerMin) return false;
-    e.count += 1;
+    if (consume) e.count += 1;
     if (this.peerIps.size > 20_000) {
       // 有界：淘汰最早且未被封禁的条目
       for (const k of this.peerIps.keys()) {
