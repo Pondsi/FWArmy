@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.25';
+export const VERSION = '0.8.26';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -142,7 +142,7 @@ const DEFAULT_PORTS = [8787, CRED_DEFAULT_PORT, EXPAND_DEFAULT_PORT, MOBILE_PORT
 /** R142 的过渡默认（含 TCP 443/62666）：恰等于它的配置自动回退到 3 个默认端口（用户自定义过的端口列表不动）。 */
 const R142_DEFAULT_PORTS = [8787, CRED_DEFAULT_PORT, EXPAND_DEFAULT_PORT, 443, 62666];
 /** R167：内置公用扩网——F中继（被扩网）默认携带 1 条公用接入凭据 + 扩网（出站）默认携带 2 条已验证对端（内置即已信任，无需再次指纹对比）。 */
-const BUILTIN_EXPAND_TOKEN = 'QDOttcFD9jAaNiOfGZbaGo2EOjtE0HMeV0PJDLHv-sw';
+export const BUILTIN_EXPAND_TOKEN = 'QDOttcFD9jAaNiOfGZbaGo2EOjtE0HMeV0PJDLHv-sw';
 const BUILTIN_EXPAND_PEERS = [
   // dht2.numumu.com 实测可达：TLS 指纹 a6e608b4…（0.7.34 重新部署后的新证书，CN=FWArmy-7786d5acb54b10e3）——排在前面，转发优先命中
   { name: '公用', host: 'dht2.numumu.com', port: EXPAND_DEFAULT_PORT, fingerprint: 'a6e608b4b3cd5b1a0f8d9e169a197786917d5d866a55b14ffd533f23029292b6' },
@@ -220,7 +220,10 @@ const DEFAULTS = {
   autorestart: { enabled: false, intervalHours: 24, nextAt: 0 },
 };
 const CONFIG_RANGES = {
-  ratePerMin: [1, 1_000_000],
+  // 上限 1000/分：在线表 ren 只按"10 分钟空闲"清理，攻击者用互不相同的收件人注册即可把
+  // ren 撑到 ratePerMin × 600 条。旧上限 1,000,000 ⇒ 稳态 6 亿条。1000 ⇒ 最坏 60 万条。
+  // 这仍不是硬上限（真正封顶需要给 ren 加 LRU 硬上限），但把最坏情况压到可承受范围。
+  ratePerMin: [1, 1000],
   bytesPerMin: [1, 10 * 1024 * 1024 * 1024],
   dailyRequests: [0, Number.MAX_SAFE_INTEGER],
   monthlyRequests: [0, Number.MAX_SAFE_INTEGER],
@@ -302,6 +305,15 @@ const isPrivateIpv4 = (h) => {
 /** 消息签名覆盖：ID、来源实例、收件人、创建时间、信封哈希。中间跳只搬运，不能改任何一项。 */
 export function messageCanonical({ msgId, origin, to, createdAt, envelope }) {
   return `fwarmy-msg|v1|${msgId}|${origin}|${to}|${createdAt}|${sha(envelope)}`;
+}
+/**
+ * 附加内容（会话提示）的**来源签名**规范化串。
+ * 来源签名只覆盖 msgId/origin/to/createdAt/envelope——**不覆盖 addition**，所以中间 F 中继
+ * 可以给一封真实签名的消息附加任意文本，收件端会把它当作提示渲染。附加内容因此改为由
+ * **加它的那台中继**用自己的身份私钥签名，接收侧验签失败即丢弃该附加内容。
+ */
+export function additionCanonical({ msgId, addition, by }) {
+  return `fwarmy-add|v1|${msgId}|${by}|${sha(addition)}`;
 }
 export function isMessageId(v) {
   return typeof v === 'string' && v.length >= 8 && v.length <= MAX_MSG_ID && /^[A-Za-z0-9_.:-]+$/.test(v);
@@ -681,6 +693,16 @@ function writeJsonAtomic(file, obj, mode = 0o600, compact = false) {
   }
 }
 
+function writeTextAtomic(file, text, mode = 0o600) {
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, text, { encoding: 'utf8', mode });
+  try {
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* noop */ }
+    throw e;
+  }
+}
 function emptyAgg() {
   return { requests: 0, bytesIn: 0, bytesOut: 0, relayed: 0, delivered: 0, rejected: 0, offline: 0 };
 }
@@ -1213,17 +1235,31 @@ export async function startServer(options = {}) {
   rotateLog();
   openLogStream();
   let logDropped = 0;
+  let logRetryAt = 0;
+  let logClosed = false;
+  // 写流出错（磁盘满、EPIPE）后 logStream 变 null，而 rotateLog 只在流存在时才被调用 ⇒
+  // 此前一次写错误就让 server.log 永久停写。改为惰性重开，并限制重试频率避免每行都去建流。
+  // logClosed：close() 之后不再重开，否则收尾阶段的日志会把已清理的 server.log 又建回来。
+  function ensureLogStream() {
+    if (logStream) return true;
+    if (logClosed) return false;
+    const t = Date.now();
+    if (t < logRetryAt) return false;
+    logRetryAt = t + 5000;
+    openLogStream();
+    return !!logStream;
+  }
   function log(level, msg) {
     const line = `${new Date().toISOString()} ${String(level).padEnd(5)} ${msg}\n`;
     if (!opt.quiet) { try { process.stdout.write(line); } catch { /* noop */ } }
-    if (logStream) {
+    if (ensureLogStream()) {
       try {
         if (logLines % 256 === 0) rotateLog(); // 运行中轮转（每 256 行查一次大小，避免每行 stat）
         if (logStream.writableLength > 4 * 1024 * 1024) { logDropped++; return; } // 背压：丢弃并计数，防内存无界
         logStream.write(line);
         logLines++;
-      } catch { /* noop */ }
-    }
+      } catch { logDropped++; }
+    } else { logDropped++; }
   }
   try { process.stdout.on('error', () => { /* 管道关闭不影响服务 */ }); } catch { /* noop */ }
 
@@ -1552,8 +1588,14 @@ export async function startServer(options = {}) {
   const statsInterval = setInterval(() => flushStats(), 30_000);
   statsInterval.unref();
   /** R161：统计桶有界化（400 天 / 36 月 / 10 年）——独立低频执行，不再在每次落盘时全量遍历。 */
+  // 已删凭据的统计保留期与 days 桶一致（400 天）；到期整体丢弃。
+  // 此前 credential-delete 只打 deletedAt 标记、条目永留 ⇒ 每条永久占内存与 stats.json，
+  // 且 aggTotalsRebuild() 每次启动与每小时都要遍历全部条目。
+  const STATS_DELETED_KEEP_MS = 400 * 24 * 3600_000;
   function pruneStatsBuckets() {
-    for (const s of Object.values(stats.credentials)) {
+    const cutoff = Date.now() - STATS_DELETED_KEEP_MS;
+    for (const [k, s] of Object.entries(stats.credentials)) {
+      if (s && s.deletedAt && s.deletedAt < cutoff) { delete stats.credentials[k]; continue; }
       pruneMap(s.days, 400); pruneMap(s.months, 36); pruneMap(s.years, 10);
     }
     aggTotalsRebuild(); // R162：每小时校准（清理聚合中的超期桶 + 自动修复增量漂移）
@@ -1601,8 +1643,10 @@ export async function startServer(options = {}) {
       additionAudit.head = '';
       additionAudit.count = 0;
       try {
-        fs.appendFileSync(ADDITION_AUDIT_FILE, JSON.stringify({ t: 'gen', gen: additionAudit.gen, at: Date.now() }) + '\n');
-      } catch { /* noop */ }
+        // 真正截断（此前只追加一行 gen、文件永远不缩，loadAdditionAudit 每次启动要整读全文件）。
+        // 原子替换：读者不会看到半个文件；崩溃后仍能恢复 gen 与"链从 genN 重新起算"的语义。
+        writeTextAtomic(ADDITION_AUDIT_FILE, JSON.stringify({ t: 'gen', gen: additionAudit.gen, at: Date.now() }) + '\n');
+      } catch { /* 审计写盘失败不阻断业务 */ }
     }
   }
   /** 附加内容选择：按凭证配置（关/随机/顺序/按比例）从库中选一条；未配置/库空 → null。 */
@@ -2145,7 +2189,7 @@ export async function startServer(options = {}) {
 
   /* ── 重放窗口 / 黑名单 / 来源公钥固定（security.json，同步落盘）── */
   function emptySecurity() {
-    return { v: 1, replay: dict(), blacklist: dict(), origins: dict(), violations: { originMismatch: 0, signatureBad: 0, loop: 0, routeTooLong: 0, replayRejected: 0 }, lastInbound: { at: 0, from: '' } };
+    return { v: 1, replay: dict(), blacklist: dict(), origins: dict(), violations: { originMismatch: 0, signatureBad: 0, loop: 0, routeTooLong: 0, replayRejected: 0, additionUnsigned: 0 }, lastInbound: { at: 0, from: '' } };
   }
   function normSecurity(raw) {
     const o = emptySecurity();
@@ -2304,6 +2348,24 @@ export async function startServer(options = {}) {
       origin: expand.instanceId, originPub: expand.identity.pub,
       originSig: crypto.sign(null, Buffer.from(msg, 'utf8'), identityKey).toString('base64'),
     };
+  }
+  /** 本机给一条附加内容签名（证明"这条提示是本机加的"）。 */
+  function signAddition(msgId, addition) {
+    if (!identityKey || !addition) return null;
+    const by = expand.instanceId;
+    const msg = additionCanonical({ msgId, addition, by });
+    return { by, pub: expand.identity.pub, sig: crypto.sign(null, Buffer.from(msg, 'utf8'), identityKey).toString('base64') };
+  }
+  /** 校验附加内容的来源签名；任何一项缺失或验签失败都判为不可信。 */
+  function verifyAddition(msgId, addition, meta) {
+    if (!addition || !meta || !meta.by || !meta.pub || !meta.sig) return false;
+    if (String(meta.by).length > 64 || String(meta.pub).length > 100 || String(meta.sig).length > 128) return false;
+    if (meta.by === expand.instanceId) return false; // 不接受"自己给自己签"的入站声明
+    let pub;
+    try { pub = edPub(meta.pub); } catch { return false; }
+    try {
+      return crypto.verify(null, Buffer.from(additionCanonical({ msgId, addition, by: meta.by }), 'utf8'), pub, Buffer.from(String(meta.sig), 'base64'));
+    } catch { return false; }
   }
   /** R133/R134：端口管理视图（TCP 业务端口 + UDP DHT 端口；状态 + 凭据引用）。 */
   function portsView() {
@@ -2914,6 +2976,28 @@ export async function startServer(options = {}) {
     const raw = fs.readFileSync(p, 'utf8');
     return raw.startsWith('enc:v1:') ? secret.open(raw, 'tls.key') : raw;
   }
+  /**
+   * 启动后把**上次已签发**的 ACME 证书恢复到磁盘并热加载。
+   * 为什么需要它：loadOrCreateTls() 在 acmeManager 创建之前就跑了（那时它还是 null），
+   * 所以"从磁盘恢复"在启动路径上恒为 null ⇒ ACME 模式每次重启都回退自签，直到下次续期
+   * （最长可达一个续期周期）。这是真实公共 CA + 重启的端到端测试抓出来的，单元门禁测不到。
+   */
+  function applyRestoredAcmeCert() {
+    const r = restoreAcmeCertToDisk();
+    if (!r) return false;
+    const ctx = { key: r.keyPem, cert: r.certPem, minVersion: 'TLSv1.2', ticketKeys, sessionTimeout: 3600 };
+    try {
+      if (httpsSrvRef && httpsSrvRef.setSecureContext) httpsSrvRef.setSecureContext(ctx);
+    } catch (e) {
+      log('WARN', '[acme] 恢复证书热加载失败（继续用现有证书）：' + String((e && e.message) || e).slice(0, 160));
+      return false;
+    }
+    // 附加证书 server 的默认上下文就是主证书，必须一起换（否则启用附加证书的端口继续发旧证书）。
+    try { if (httpsSrvAdded && httpsSrvAdded.setSecureContext) httpsSrvAdded.setSecureContext(ctx); } catch { /* noop */ }
+    if (tlsInfo) tlsInfo = { ...tlsInfo, certPem: r.certPem, keyPem: r.keyPem, fingerprint: r.fingerprint, source: 'acme' };
+    log('INFO', '[acme] 已恢复并热加载上次签发的证书，指纹 ' + String(r.fingerprint).slice(0, 16) + '…');
+    return true;
+  }
   function loadOrCreateTls() {
     if (cfg.tls.mode === 'off') return null;
     if (cfg.tls.mode === 'acme') {
@@ -3134,6 +3218,37 @@ export async function startServer(options = {}) {
   }
   // 无凭据（未配对）来源按 IP 限速：直接丢弃 + 限速（防滥用 §9.1/§9.2）。
   const unauthRecent = new Map(); // ip → { newest, sum, buckets:Map(sec→n) }
+  // ── 内置公用凭据的 per-IP 兜底限速（令牌桶）─────────────────────────────────
+  // 公用凭据是**全网共享**预算（管理页明文可见）⇒ 单个来源可以把它打满，让所有合法客户端 429。
+  // 分层限速：凭据预算仍是主闸门，这里按来源 IP 再加一道，且**只作用于内置公用凭据**
+  // （用户自建凭据不受影响）。令牌桶带突发容量，避免误伤同一 NAT 后的多个合法客户端。
+  const BUILTIN_IP_BUCKET_MAX = 20_000;
+  const builtinIpBuckets = new Map(); // ip → { tokens, last }
+  function builtinIpRateOk(ip, limitPerMin, at = Date.now()) {
+    if (!ip) return false;
+    const rate = Math.max(1, limitPerMin) / 60;      // 每秒补充
+    const capacity = Math.max(2, limitPerMin);       // 突发容量 = 1 分钟量：再大就会先撞凭据闸门，per-IP 保护形同虚设
+    let b = builtinIpBuckets.get(ip);
+    if (b) { builtinIpBuckets.delete(ip); } else if (builtinIpBuckets.size >= BUILTIN_IP_BUCKET_MAX) {
+      const oldest = builtinIpBuckets.keys().next().value; // Map 保持插入序：最久未用的在最前
+      if (oldest !== undefined) builtinIpBuckets.delete(oldest);
+    }
+    if (!b) b = { tokens: capacity, last: at };
+    builtinIpBuckets.set(ip, b);
+    b.tokens = Math.min(capacity, b.tokens + Math.max(0, (at - b.last) / 1000) * rate);
+    b.last = at;
+    if (b.tokens < 1) return false;
+    b.tokens -= 1;
+    return true;
+  }
+  /** 429 的标准响应头：Retry-After + RateLimit-*，让客户端能自行退避而不是盲目重试。 */
+  const rateLimitHeaders = (limit, retryAfterSec = 60) => ({
+    'retry-after': String(retryAfterSec),
+    'ratelimit-limit': String(limit),
+    'ratelimit-remaining': '0',
+    'ratelimit-reset': String(retryAfterSec),
+  });
+
   function unauthRateOk(ip, at = Date.now()) {
     if (!ip) return false;
     const sec = Math.floor(at / 1000);
@@ -3327,7 +3442,7 @@ export async function startServer(options = {}) {
     for (const v of ren.values()) for (const x of v.queue) n += Buffer.byteLength(x.env, 'utf8');
     return n;
   }
-  function enqueueLocal(to, env, now = Date.now(), addition = null) {
+  function enqueueLocal(to, env, now = Date.now(), addition = null, addMeta = null) {
     // 防御性暂停门（入口层已拦）：暂停期间绝不产生新队列条目。
     if (!cfg.accepting) return { ok: false, code: 'not-accepting', body: { ok: false, error: 'not-accepting' }, rejected: 1 };
     const y = ren.get(to);
@@ -3344,7 +3459,7 @@ export async function startServer(options = {}) {
     const envBytes = Buffer.byteLength(env, 'utf8');
     if (queuedBytes + envBytes > QUEUE_BYTE_BUDGET) return { ok: false, code: 'queue-full', body: { ok: false, error: 'queue-full', budgetExceeded: true }, rejected: 1 };
     const id = crypto.randomUUID();
-    queue.push({ id, env, addition: addition || null, exp: now + TTL_MS }); // R135g：附加内容随队列条目存储，poll 同序返回
+    queue.push({ id, env, addition: addition || null, addMeta: addition ? (addMeta || null) : null, exp: now + TTL_MS }); // R135g：附加内容随队列条目存储，poll 同序返回
     y.queue = queue;
     queuedBytes += envBytes;
     queuedCount++;
@@ -3410,7 +3525,7 @@ export async function startServer(options = {}) {
    * prefer（DHT 定位到的目标所在中继站）：匹配的 peer 排最前优先尝试；
    * 转发仍只走已配置互信（凭据 + TLS 指纹固定）的 peer，DHT 不做无凭据投递。
    */
-  async function forwardToPeers(to, env, msgId, meta, route, prefer = null, addition = null, deadline = Date.now() + UPSTREAM_TIMEOUT_MS) {
+  async function forwardToPeers(to, env, msgId, meta, route, prefer = null, addition = null, deadline = Date.now() + UPSTREAM_TIMEOUT_MS, addMeta = null) {
     const attempts = [];
     const bytes = Buffer.byteLength(env, 'utf8');
     // R167：用户自定义对端优先，内置公用对端排最后（公用基础设施不抢用户私有转发的尝试机会/预算）
@@ -3444,6 +3559,8 @@ export async function startServer(options = {}) {
         route: [...route, expand.instanceId], source: expand.instanceId,
         // R135g：转出必带附加内容或密封标记——接收站（F中继）见 addition 或 additionLocked 一律不再添加
         ...(addition ? { addition } : { additionLocked: true }),
+        // 附加内容的来源签名（由加它的那台中继签发），接收侧验签失败即丢弃该附加内容
+        ...(addition && addMeta ? { additionBy: addMeta.by, additionPub: addMeta.pub, additionSig: addMeta.sig } : {}),
       };
       const t0 = Date.now();
       let resultText = '';
@@ -3528,13 +3645,34 @@ export async function startServer(options = {}) {
     if (bytes > cfg.maxEnvelope) return fail(400, 'bad-envelope', { maxEnvelope: cfg.maxEnvelope, got: bytes, oversized: true });
     if (!Number.isFinite(createdAt) || Math.abs(now() - createdAt) > MESSAGE_WINDOW_MS) return fail(400, 'bad-created-at');
     // R135g F中继完整性检查：转来的报文必须已带附加内容或密封标记（否则 = 旧版本/被改造上游，直接丢弃）；F中继任何情况不添加。
-    const jAddition = typeof j.addition === 'string' && j.addition ? j.addition : null;
+    let jAddition = typeof j.addition === 'string' && j.addition ? j.addition : null;
     if (jAddition === null && j.additionLocked !== true) return fail(400, 'addition-required');
     if (jAddition !== null && !validAdditionText(jAddition)) return fail(400, 'bad-addition');
+    // 附加内容必须带**加它的那台中继**的来源签名（来源签名不覆盖 addition）。验签失败即丢弃
+    // 该附加内容、消息照常投递，并计数——否则中间 F 中继可以给真实签名的消息伪造提示。
+    let addMeta = null;
+    if (jAddition !== null) {
+      const m = { by: String(j.additionBy || ''), pub: String(j.additionPub || ''), sig: String(j.additionSig || '') };
+      if (verifyAddition(msgId, jAddition, m)) addMeta = m;
+      else {
+        security.violations.additionUnsigned++;
+        markSecurityDirty();
+        log('WARN', 'F中继：丢弃无有效来源签名的附加内容（来自 ' + source + '）');
+        jAddition = null;
+      }
+    }
     if (!routeJ.ok) {
       if (routeJ.error === 'loop') security.violations.loop++; else security.violations.routeTooLong++;
-      saveSecurity();
+      // 走防抖：这是**持公用内置凭据的远端可触达**分支，同步全量重写 security.json 会被
+      // 放大成磁盘 IO DoS（该文件可达 5 万重放 + 5 万黑名单条目）。计数本身只是常数增长。
+      markSecurityDirty();
       return fail(409, routeJ.error);
+    }
+    // 内置公用接入凭据同样是全网共享预算 ⇒ **先**按来源 IP 过令牌桶（只限这一条），再过凭据限速。
+    if (cred.hash === sha(BUILTIN_EXPAND_TOKEN)) {
+      const bIp = String(req.socket.remoteAddress || '').slice(0, 80);
+      const bLim = Math.max(1, Math.ceil((eff(cred).ratePerMin || 60) / 2));
+      if (!builtinIpRateOk(bIp, bLim)) return send(res, 429, { ok: false, error: 'rate-limit', scope: 'builtin-per-ip', limit: bLim, instanceId: expand.instanceId }, rateLimitHeaders(bLim));
     }
     if (!inboundRateCheck(cred.id, bytes)) return fail(429, 'rate-limit');
     const ig = inboundGate(cred, bytes);
@@ -3544,7 +3682,7 @@ export async function startServer(options = {}) {
     const note = noteMessage(msgId, String(j.origin || ''));
     if (!note.ok) return fail(409, note.reason === 'blacklisted' ? 'message-blacklisted' : 'duplicate-message', { reason: note.detail || note.reason, count: note.count });
 
-    const local = enqueueLocal(to, env, Date.now(), jAddition); // 注：用真实时间（与 relay 入口一致；注入时钟只影响 noteMessage 窗口）
+    const local = enqueueLocal(to, env, Date.now(), jAddition, addMeta); // 注：用真实时间（与 relay 入口一致；注入时钟只影响 noteMessage 窗口）
     if (local.ok) {
       recordExpand('inbound', source, { requests: 1, bytesIn: bytes, relayed: 1, delivered: 1 }, 'queued', cred.id);
       cred.lastAt = now(); cred.lastResult = 'queued';
@@ -3555,7 +3693,7 @@ export async function startServer(options = {}) {
     const prefer = cfg.dht.routeByDht ? await dhtRouteTarget(to, Math.max(50, deadline - Date.now() - 500)) : null;
     const fwd = await forwardToPeers(to, env, msgId, {
       origin: String(j.origin), originPub: String(j.originPub), originSig: String(j.originSig), createdAt,
-    }, routeJ.route, prefer, jAddition, deadline);
+    }, routeJ.route, prefer, jAddition, deadline, addMeta);
     const ok = fwd.ok;
     recordExpand('inbound', source, {
       requests: 1, bytesIn: bytes, relayed: 1,
@@ -3591,6 +3729,13 @@ export async function startServer(options = {}) {
    *  而不是只会回显一个公开的 identityPub（防身份回显欺骗）。 */
   function handleExpandIdentify(req, res, nonce = '') {
     const n = String(nonce || '').replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 64);
+    // 带 nonce 时本端会做一次 Ed25519 签名——这是**无需凭据的签名预言机**，此前既不限速也不计数
+    // （同族的两个未配对端点都走 unauthRateOk）。按来源 IP 限速；回环豁免（本机门禁与自身探测）。
+    if (n) {
+      const ip = String(req.socket.remoteAddress || '').slice(0, 80);
+      const isLoop = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+      if (!isLoop && !unauthRateOk(ip)) return send(res, 429, { ok: false, error: 'rate-limit', instanceId: expand.instanceId });
+    }
     let sig = '';
     if (n && identityKey) {
       try { sig = crypto.sign(null, Buffer.from('fwarmy-probe|v1|' + n, 'utf8'), identityKey).toString('base64'); } catch { sig = ''; }
@@ -3684,9 +3829,9 @@ export async function startServer(options = {}) {
     return true;
   };
 
-  function send(res, code, obj) {
+  function send(res, code, obj, extraHeaders) {
     const b = Buffer.from(JSON.stringify(obj));
-    res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'content-length': b.length, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'content-length': b.length, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...(extraHeaders || {}) });
     res.end(b);
   }
   function sendHtml(res, code, html) {
@@ -3760,10 +3905,13 @@ export async function startServer(options = {}) {
 
   /* ── R135k 帮助文档：内嵌（SEA asset 或源码文件）→ 导出到数据目录 → 返回本地绝对路径（file:// 打开，不写死路径） ── */
   function helpHtml() {
+    let raw = null;
     if (IS_SEA && SEA) {
-      try { return SEA.getAsset('help.html', 'utf8'); } catch { /* fallback */ }
+      try { raw = SEA.getAsset('help.html', 'utf8'); } catch { /* fallback */ }
     }
-    try { return fs.readFileSync(path.join(HERE, 'help.html'), 'utf8'); } catch { return null; }
+    if (raw === null) { try { raw = fs.readFileSync(path.join(HERE, 'help.html'), 'utf8'); } catch { return null; } }
+    // 版本号由运行时注入：写死在文档里每次发版都会变成过期声称，而这一行本身就写着"与当前版本一致"。
+    return raw.replace(/__FWARMY_VERSION__/g, VERSION);
   }
 
   function findCred(idOrHash) {
@@ -3885,6 +4033,9 @@ export async function startServer(options = {}) {
       publicIp: { ...lastPub },
       listeningPorts: listeningPorts(),
       entryPort: cfg.ports[0],
+      // 日志健康度：dropped>0 或 streamOpen=false 表示有行没写进 server.log（磁盘满/句柄失效），
+      // 此前这个计数只增不读，运维无从发现日志已经悄悄停了。
+      logging: { dropped: logDropped, streamOpen: !!logStream },
       update: updateSummary(),
     };
   }
@@ -5038,6 +5189,9 @@ export async function startServer(options = {}) {
       const i = expand.outbound.findIndex((x) => x.id === String(j.id || ''));
       if (i < 0) return send(res, 404, { ok: false, error: 'not-found' });
       const [removed] = expand.outbound.splice(i, 1);
+      // 与 expand-inbound-remove 对称：统计桶随对端一起删，否则每次增删都永久泄漏一个 emptySide()，
+      // 且落盘后每次启动都会被重新读回内存。
+      delete expand.stats.perOutbound[removed.id];
       // R167b：删除内置公用对端 ⇒ 写删除标记，此后不再补回（重启/导入/更新都不会再出现）
       const removedKey = `${removed.host}:${removed.port}`;
       if (BUILTIN_EXPAND_PEERS.some((p) => `${p.host}:${p.port}` === removedKey)) {
@@ -5204,6 +5358,11 @@ export async function startServer(options = {}) {
       }
       if (action === 'add') {
         if (cfg.ports.includes(port)) return send(res, 400, { ok: false, error: 'port-exists' });
+        // 上限 16：超出时 normPorts 会把新端口截掉，而下面仍会 startPort ⇒ 出现"在监听却不在端口页、
+        // 也无法暂停/删除"的幽灵端口。宁可明确拒绝，让调用方先清理。
+        if (!normPorts([...cfg.ports, port]).includes(port)) {
+          return send(res, 400, { ok: false, error: 'too-many-ports', hint: '监听端口已达上限 16 个，请先删除不用的端口。' });
+        }
         cfg.ports = normPorts([...cfg.ports, port]);
         if (opt.portExplicit && !viewPorts.includes(port)) viewPorts.push(port); // R166：显式模式视图跟随本次实际监听
         if (!saveCfg()) return send(res, 500, { ok: false, error: 'persist-failed' });
@@ -5820,14 +5979,14 @@ export async function startServer(options = {}) {
     if (!lines.length) return;
     const chunk = lines.join('');
     if (!opt.quiet) { try { process.stdout.write(chunk); } catch { /* noop */ } }
-    if (logStream) {
+    if (ensureLogStream()) {
       try {
         if (logLines % 256 === 0) rotateLog();
         if (logStream.writableLength > 4 * 1024 * 1024) { logDropped += lines.length; return; } // 背压：丢弃并计数
         logStream.write(chunk);
         logLines += lines.length;
-      } catch { /* noop */ }
-    }
+      } catch { logDropped += lines.length; }
+    } else { logDropped += lines.length; }
   }
   /* ── Web 隧道帧泵 / 入站回拨 / ACME 自动证书（R177c、R337）─────────────────
    * 三者都刻意做成"有界且可关"：隧道默认关闭；回拨只探固定路径且必须带挑战；
@@ -5861,6 +6020,10 @@ export async function startServer(options = {}) {
       try {
         if (httpsSrvRef && httpsSrvRef.setSecureContext) {
           httpsSrvRef.setSecureContext({ key: keyPem, cert: certPem, minVersion: 'TLSv1.2', ticketKeys, sessionTimeout: 3600 });
+          // 附加证书 server 的**默认上下文就是主证书**，续期后必须一起换，否则启用附加证书的端口
+          // （默认 57577）在 SNI 未命中时继续发旧证书直到过期。手机端口独立证书 server 的默认
+          // 上下文是那张独立证书，**刻意不替换**。
+          try { if (httpsSrvAdded && httpsSrvAdded.setSecureContext) httpsSrvAdded.setSecureContext({ key: keyPem, cert: certPem, minVersion: 'TLSv1.2', ticketKeys, sessionTimeout: 3600 }); } catch (e) { log('WARN', '[acme] 附加证书 server 热加载失败：' + String((e && e.message) || e).slice(0, 120)); }
           if (tlsInfo) tlsInfo = { ...tlsInfo, certPem, keyPem, fingerprint, source: 'acme' };
           log('INFO', '[acme] 新证书已热加载，指纹 ' + fingerprint.slice(0, 16) + '…（已固定旧指纹的对端需要更新，或改用 verify 模式）');
           syncAddrStates();
@@ -5986,6 +6149,16 @@ export async function startServer(options = {}) {
         c = null; stats.unauthorized++; markStatsDirty();
         return send(res, 401, { ok: false, error: 'credential-required' });
       }
+      // 内置公用凭据（管理页明文可见、全网共享预算）**先**按来源 IP 过令牌桶，再过凭据闸门：
+      // 顺序反了的话凭据闸门（60/分）会先触发，per-IP 保护形同虚设。
+      // **用户自建凭据不受影响**；单个来源最多用掉凭据预算的一半，其余留给其他客户端。
+      if (c.public === true) {
+        const bIp = String(req.socket.remoteAddress || '').slice(0, 80);
+        const bLim = Math.max(1, Math.ceil((eff(c).ratePerMin || 60) / 2));
+        if (!builtinIpRateOk(bIp, bLim)) {
+          return send(res, 429, { ok: false, error: 'rate-limit', scope: 'builtin-per-ip', limit: bLim }, rateLimitHeaders(bLim));
+        }
+      }
       const g0 = gate(c);
       if (!g0.ok) return fail(g0.code, g0.error, { scope: g0.scope, limit: g0.limit, used: g0.used });
 
@@ -6034,7 +6207,7 @@ export async function startServer(options = {}) {
         queuedCount = Math.max(0, queuedCount - yi.length);
         queuedBytes = Math.max(0, queuedBytes - outBytes);
         // R135g：附加内容与信封同序返回（无附加 = null），WArmy 客户端据此渲染提示消息
-        return reply(200, { ok: true, envelopes: yi.map((x) => x.env), additions: yi.map((x) => x.addition || null) }, { delivered: yi.length, bytesOut: outBytes });
+        return reply(200, { ok: true, envelopes: yi.map((x) => x.env), additions: yi.map((x) => x.addition || null), additionMeta: yi.map((x) => x.addMeta || null) }, { delivered: yi.length, bytesOut: outBytes });
       }
 
       if (req.method === 'POST' && u.pathname === '/api/register') {
@@ -6074,10 +6247,12 @@ export async function startServer(options = {}) {
         // R135g：按该请求凭据的附加内容配置选一条（未配置/库空 = null，转出时补密封标记）
         const addition = pickAddition(c);
         if (addition) auditAppend(msgId, addition);
+        // 附加内容由**本机**签发来源证明；下游 F 中继/客户端据此判断这条提示是否可信。
+        const addMeta = addition ? signAddition(msgId, addition) : null;
         const reserved = reserveGate(c, bytes, at);
         if (!reserved.ok) return fail(reserved.code, reserved.error, { scope: reserved.scope, limit: reserved.limit, used: reserved.used });
         reservation = reserved.reservation;
-        const local = enqueueLocal(to, env, at, addition);
+        const local = enqueueLocal(to, env, at, addition, addMeta);
         if (local.ok) {
           const note = noteMessage(msgId, expand.instanceId);
           if (!note.ok) {
@@ -6095,7 +6270,7 @@ export async function startServer(options = {}) {
         }
         const deadline = Date.now() + UPSTREAM_TIMEOUT_MS;
         const prefer = cfg.dht.routeByDht ? await dhtRouteTarget(to, Math.max(50, deadline - Date.now() - 500)) : null;
-        const fwd = await forwardToPeers(to, env, msgId, meta, [], prefer, addition, deadline);
+        const fwd = await forwardToPeers(to, env, msgId, meta, [], prefer, addition, deadline, addMeta);
         if (fwd.ok) {
           return reply(200, { ok: true, queued: true, forwarded: true, via: fwd.via.name, msgId },
             { bytesIn: bytes, relayed: 1 });
@@ -6429,7 +6604,8 @@ export async function startServer(options = {}) {
   scheduleAutoRestart(); // 自动重启定时器（到点重启自身；配置启用且 nextAt 有效才安排）
   // 公网 IP 自动探测（R131）：启动即探测，之后每 30 分钟刷新；页面点击可手动刷新。
   void probePublicIp();
-  setInterval(() => void probePublicIp(), 30 * 60_000).unref();
+  const pubIpTimer = setInterval(() => void probePublicIp(), 30 * 60_000);
+  pubIpTimer.unref();
   // 先验证手动对外地址再启动节点：首次发布的记录就用最终宣告地址（避免先用自动地址发布后被手动覆盖）。
   void (async () => {
     syncAddrStates();
@@ -6445,6 +6621,9 @@ export async function startServer(options = {}) {
       loadAcmeDnsCredential();
       await startAcmeHttpListener();
       acmeManager.startScheduler();
+      // 启动时 loadOrCreateTls 还拿不到 acmeManager（它是 null），所以上次签发的证书必须在这里补恢复，
+      // 否则 ACME 模式每次重启都回退自签，直到下次续期。
+      applyRestoredAcmeCert();
       if (acmeManager.needsRenewal()) void acmeManager.renew();
     }
     if (cfg.tunnel.enabled) {
@@ -6541,9 +6720,16 @@ export async function startServer(options = {}) {
     clearInterval(queueClean);
     clearInterval(securityGc);
     clearInterval(dhtRefreshTimer);
+    clearInterval(pruneStatsTimer);
+    clearInterval(auditTimer);
+    clearInterval(addrCheckTimer);
+    clearInterval(pubIpTimer);
     if (statsTimer) clearTimeout(statsTimer);
     if (expandTimer) clearTimeout(expandTimer);
     if (securityTimer) { clearTimeout(securityTimer); securityTimer = null; }
+    // 请求日志缓冲：关流前先把待写行落盘，否则这批行随 close 静默丢失。
+    if (reqLogTimer) { clearTimeout(reqLogTimer); reqLogTimer = null; }
+    try { flushReqLog(); } catch { /* noop */ }
     // 隧道帧泵与 ACME：优雅关闭全部隧道（关闭码 1012 service-restart），停调度器与 HTTP-01 监听
     try { tunnelHub.stop(); } catch { /* noop */ }
     try { acmeManager.stopScheduler(); } catch { /* noop */ }
@@ -6569,6 +6755,7 @@ export async function startServer(options = {}) {
     for (const s of liveConns) { try { s.destroy(); } catch { /* noop */ } }
     liveConns.clear();
     try { if (logStream) { logStream.end(); logStream = null; } } catch { /* noop */ }
+    logClosed = true;
   }
   function shutdown(reason) {
     if (stopping) return;

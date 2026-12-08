@@ -484,7 +484,9 @@ export class AcmeManager {
   /** 恢复已签发的证书（启动时调用）。返回 null 表示还没有证书。 */
   restore() {
     const certPem = this.load('acme.cert.pem');
-    const keyPem = this.load('acme.key.pem');
+    // 证书私钥的落盘名是 acme.certkey.pem（见 certKeyPem()）；此前这里读 acme.key.pem ⇒ 恒为 null，
+    // 已签发的证书每次重启都恢复不出来，只能等下次续期。真实公共 CA + 重启的端到端测试抓到的。
+    const keyPem = this.load('acme.certkey.pem');
     if (!certPem || !keyPem) return null;
     try {
       const leaf = certPem.split('-----END CERTIFICATE-----')[0] + '-----END CERTIFICATE-----\n';

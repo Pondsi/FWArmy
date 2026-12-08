@@ -157,10 +157,12 @@ export async function probeIdentify(o = {}) {
       return fail('blocked-by-policy', { policy: r });
     }
   }
-  const ip = ips.find((x) => net.isIP(x) === 6) || ips[0]; // 优先 IPv6（与 FWArmy 双栈口径一致）
+  // R155 口径：IPv4 优先、逐候选回退。旧写法只取**一个**地址且 IPv6 优先，与 dht.mjs 的
+  // resolveHosts 及 FWArmy 自身双栈口径相反 ⇒ 双栈主机 IPv6 断掉时探测恒报不可达。
+  const candidates = [...ips.filter((x) => net.isIP(x) === 4), ...ips.filter((x) => net.isIP(x) === 6)];
 
   const path = nonce ? `${PROBE_PATH}?nonce=${encodeURIComponent(nonce).slice(0, 128)}` : PROBE_PATH;
-  const attempt = (secure) => new Promise((resolve) => {
+  const attempt = (secure, ip) => new Promise((resolve) => {
     const mod = secure ? https : http;
     let done = false;
     const finish = (v) => { if (!done) { done = true; resolve(v); } };
@@ -233,15 +235,19 @@ export async function probeIdentify(o = {}) {
     req.end();
   });
 
-  // 先试 HTTPS，失败再试 HTTP 明文（被探方必须在两种模式下都返回 200，否则会假阴性）
-  const r1 = await attempt(true);
-  if (r1.reachable) return r1;
-  const r2 = await attempt(false);
-  if (r2.reachable) return { ...r2, tlsNote: r1.reason ? `https 失败：${r1.reason}` : '' };
-  // 两次都失败：优先报告更有信息量的那个原因
   const prefer = ['identity-mismatch', 'nonce-mismatch', 'bad-json', 'http-error', 'response-too-large', 'tls-handshake-failed', 'timeout', 'connection-refused'];
-  const pick = prefer.find((p) => r1.reason === p || r2.reason === p) || r1.reason;
-  return fail(pick, { https: r1.reason, http: r2.reason, ms: Date.now() - t0 });
+  let last = null;
+  for (const ip of candidates) {
+    // 先试 HTTPS，失败再试 HTTP 明文（被探方必须在两种模式下都返回 200，否则会假阴性）
+    const r1 = await attempt(true, ip);
+    if (r1.reachable) return r1;
+    const r2 = await attempt(false, ip);
+    if (r2.reachable) return { ...r2, tlsNote: r1.reason ? `https 失败：${r1.reason}` : '' };
+    // 两次都失败：优先报告更有信息量的那个原因
+    const pick = prefer.find((p) => r1.reason === p || r2.reason === p) || r1.reason;
+    last = fail(pick, { https: r1.reason, http: r2.reason, ms: Date.now() - t0, tried: candidates.length });
+  }
+  return last || fail('dns-failed');
 }
 
 /**

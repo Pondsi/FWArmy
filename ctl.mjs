@@ -473,10 +473,18 @@ function limitBody(argv) {
 }
 
 async function resolveCred(argv, key) {
-  const j = await api(argv, '/api/admin/credentials');
-  const hit = (j.items || []).find((c) => c.id === key || c.hash8 === key);
-  if (!hit) throw new Error('找不到凭据：' + key);
-  return hit;
+  // 服务端默认每页 200、上限 5000；此前不带 limit ⇒ 超过 200 条凭据时
+  // cred-update/disable/enable/revoke/delete 全部误报「找不到凭据」。这里翻页直到命中。
+  let offset = 0;
+  for (;;) {
+    const j = await api(argv, `/api/admin/credentials?limit=5000&offset=${offset}`);
+    const items = j.items || [];
+    const hit = items.find((c) => c.id === key || c.hash8 === key);
+    if (hit) return hit;
+    offset += items.length;
+    if (!items.length || offset >= Number(j.total || 0)) break;
+  }
+  throw new Error('找不到凭据：' + key);
 }
 
 async function runCredCommand(cmd, argv) {

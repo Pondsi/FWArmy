@@ -35,6 +35,8 @@ export const DEFAULT_TS_TOLERANCE_MS = DEFAULT_RECORD_TTL_MS + 5 * 60_000;
 /** 未验证联系人（只从别人 find_node 回包里听说、我方从未直接收到过它的包）的保留期。
  *  到期即清，避免坏条目靠互相转发永生。直接观察到的联系人不受此限。 */
 export const DEFAULT_UNVERIFIED_CONTACT_TTL_MS = 10 * 60_000;
+/** 连续 RPC 失败多少次才把联系人剔除出路由表。单次失败（UDP 丢一个包）不应踢掉健康节点。 */
+export const DEFAULT_FAIL_STREAK_LIMIT = 3;
 /** 公开发现记录的固定群密钥（与 WArmy public-discovery 相同：所有人可解，记录本身仍必须签名） */
 export const PUBLIC_DISCOVERY_KEY = () => sha256(Buffer.from('warmy-public-discovery/1', 'utf8'));
 export const DEFAULT_DHT_PORT = 443; // R133 拍板：DHT/锚点默认端口 443（另配 62666）
@@ -237,6 +239,8 @@ export class LuyouBiao {
        * 否则坏条目只要被反复转述就能挤掉活节点。 */
       cur.lastSeen = Math.max(cur.lastSeen || 0, contact.lastSeen || 0);
       if (contact.zhiWen) cur.zhiWen = contact.zhiWen;
+      // 直接观察到的节点视为存活：清零连续失败计数（第三方转述 lastSeen=0 不算证据）。
+      if ((contact.lastSeen || 0) > 0) cur.failStreak = 0;
       return;
     }
     if (tong.length >= this.k) {
@@ -379,6 +383,7 @@ export class DhtJieDian {
     this.tcpPort = opts.tcpPort ?? 0;
     this.id = youZhiWenQuDhtId(opts.zhiWen);
     this.table = new LuyouBiao(this.id, this.k);
+    this.failStreakLimit = opts.failStreakLimit ?? DEFAULT_FAIL_STREAK_LIMIT;
     this.socket = null;
     this.bound = { host: opts.host ?? '::', port: 0 };
     this.store = new Map();        // keyHex → env
@@ -403,6 +408,13 @@ export class DhtJieDian {
   get listening() { return !!this.socket; }
   get contactCount() { return this.table.size; }
   get contacts() { return this.table.list().map((c) => ({ id: b64u(c.id), host: c.host, port: c.port, lastSeen: c.lastSeen, zhiWen: c.zhiWen || '' })); }
+  /** 一次 RPC 失败：累计连续失败次数，到上限才剔除。成功即清零。 */
+  noteRpcFailure(c) {
+    if (!c || !c.id) return;
+    c.failStreak = (c.failStreak || 0) + 1;
+    if (c.failStreak >= this.failStreakLimit) { this.table.remove(c.id); c.failStreak = 0; }
+  }
+  noteRpcSuccess(c) { if (c) c.failStreak = 0; }
   get statsSnapshot() { return { ...this.stats }; }
   get groupKeys() { return this.opts.groupKeys ?? []; }
 
@@ -634,8 +646,8 @@ export class DhtJieDian {
       const results = await Promise.all(candidates.map(async (c) => {
         asked.add(b64u(c.id));
         rpcCount += 1;
-        try { return await this.findNode({ host: c.host, port: c.port }, target); }
-        catch { this.table.remove(c.id); return []; }
+        try { const r = await this.findNode({ host: c.host, port: c.port }, target); this.noteRpcSuccess(c); return r; }
+        catch { this.noteRpcFailure(c); return []; }
       }));
       for (const list of results) {
         for (const c of list) {
@@ -694,7 +706,8 @@ export class DhtJieDian {
       try {
         await this.call(addr, { t: 'store', key, env }, 'stored');
         storedOn.push(addr);
-      } catch { if (c.id) this.table.remove(c.id); }
+        this.noteRpcSuccess(c);
+      } catch { this.noteRpcFailure(c); }
     }
     this.emit('record-received', `本机发布 ${key.slice(0, 12)} seq=${seq}`);
     return { key, seq, storedOn, envelope: env };
@@ -767,12 +780,13 @@ export class DhtJieDian {
       if (c.id.equals(this.id)) continue;
       try {
         const res = await this.call(addr, { t: 'get', key }, 'found');
+        this.noteRpcSuccess(c);
         const envs = Array.isArray(res.envs) ? res.envs : [];
         if (envs.length === 0) { attempts.push({ addr, status: 'empty' }); continue; }
         for (const env of envs) await kaoLv(env, addr);
       } catch (e) {
         attempts.push({ addr, status: 'rpc-failed', reason: String((e && e.message) || e) });
-        this.table.remove(c.id);
+        this.noteRpcFailure(c);
       }
     }
 
