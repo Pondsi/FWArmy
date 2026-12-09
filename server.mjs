@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.30';
+export const VERSION = '0.8.31';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -2042,6 +2042,14 @@ export async function startServer(options = {}) {
         const r = await peerCall(item, '/api/expand/identify', { auth: false, timeoutMs: 6000, noPool: true });
         const out = r.json || {};
         if (r.status === 200 && out.ok === true && out.instanceId && out.identityPub) {
+          // 内置对端的域名可能解析回本机（例如本站就是那个公共锚点，或 NAT 发夹），
+          // 于是"对端身份"取到的是**自己的** instanceId。把自己登记成对端没有意义：
+          // 入站验签本来就拒绝"自称本站"的声明，留着只会让扩网页显示一条假的已固定对端。
+          if (String(out.instanceId) === expand.instanceId) {
+            item.lastTest = Date.now(); item.lastTestOk = true; // 确实可达，只是不把自己登记成对端
+            log('INFO', `扩网：内置对端 ${item.host}:${item.port} 解析回本机，跳过身份固定（不把自己登记成对端）`);
+            continue;
+          }
           item.instanceId = String(out.instanceId).slice(0, 64);
           item.identityPub = String(out.identityPub).slice(0, 100);
           item.lastTest = Date.now(); item.lastTestOk = true;
@@ -2055,6 +2063,14 @@ export async function startServer(options = {}) {
     if (builtinNeedsIdentity().length) {
       builtinIdentityRound++;
       scheduleBuiltinIdentity(Math.min(30 * 60_000, 5_000 * builtinIdentityRound));
+    }
+  }
+  // 早先版本可能把"解析回本机的内置对端"登记上了自己的身份，启动时清掉（一次性迁移）。
+  for (const o of expand.outbound) {
+    if (o.builtin === true && o.instanceId && o.instanceId === expand.instanceId) {
+      o.instanceId = ''; o.identityPub = '';
+      saveExpand();
+      log('INFO', `扩网：清掉指向本机的内置对端身份 ${o.host}:${o.port}（不把自己登记成对端）`);
     }
   }
   scheduleBuiltinIdentity(2_000);
@@ -5227,7 +5243,10 @@ export async function startServer(options = {}) {
         if (!credential) return send(res, 400, { ok: false, error: 'credential-required' });
         const tok = parseExpandToken(credential);
         setPeerCredential(item, credential);
-        if (tok) { item.host = tok.host; item.port = tok.port; item.addrFrom = 'credential'; }
+        if (tok) {
+          if (tok.host !== item.host || tok.port !== item.port) { item.instanceId = ''; item.identityPub = ''; }
+          item.host = tok.host; item.port = tok.port; item.addrFrom = 'credential';
+        }
         else item.addrFrom = 'manual'; // R149：新凭证不带地址，沿用条目现有地址（可在前端另改）
       }
       if (j.host !== undefined || j.port !== undefined) {
@@ -5236,6 +5255,9 @@ export async function startServer(options = {}) {
         if (!host || /[\s/?#]/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) {
           return send(res, 400, { ok: false, error: 'bad-address', hint: '地址 host 不能含空格/斜杠/问号/井号，端口须为 1–65535' });
         }
+        // 身份锚是**从那个端点**取来的：端点变了，旧锚就是陈旧的，必须清掉重新识别，
+        // 否则会拿旧对端的公钥去验新端点发来的提示（R186 阴性对照实测抓到）。
+        if (host !== item.host || port !== item.port) { item.instanceId = ''; item.identityPub = ''; }
         item.host = host; item.port = port; item.addrFrom = 'manual';
       }
       if (j.tls !== undefined) {

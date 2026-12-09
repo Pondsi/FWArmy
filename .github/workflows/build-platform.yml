@@ -96,6 +96,41 @@ jobs:
           FWARMY_BASE="$PWD" FWARMY_HOME="$TMPINST" HOME="$TMPHOME" sh ../install.sh >/dev/null
           test -f "$TMPINST/data/keep.txt"
 
+      - name: Runtime smoke — execute the built binary, not just --version
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 为什么必须真跑：--version 只证明二进制能启动并打印字符串，证明不了 SEA blob 里的
+          # 服务代码能起监听、生成身份、自签 TLS。macos-arm64 跑在托管 arm64 硬件上，这就是
+          # 在没有自有 arm64 Mac 的情况下做**真实执行验证**的等价路径（交叉构建实验做不到）。
+          TMPINST="$RUNNER_TEMP/fwarmy-install-dir"
+          DATA="$RUNNER_TEMP/fwarmy-smoke-data"
+          rm -rf "$DATA"; mkdir -p "$DATA"
+          echo "host arch: $(uname -m)"
+          "$TMPINST/FWArmy" --port=18787 --host=127.0.0.1 --data="$DATA" --no-open --quiet --no-tray > "$RUNNER_TEMP/fwarmy-smoke.log" 2>&1 &
+          PID=$!
+          trap 'kill $PID 2>/dev/null || true' EXIT
+          OK=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18787/api/health > "$RUNNER_TEMP/fwarmy-health.json" 2>/dev/null; then OK=1; break; fi
+            sleep 1
+          done
+          if [ "$OK" != 1 ]; then echo "SMOKE FAIL: health never came up"; tail -40 "$RUNNER_TEMP/fwarmy-smoke.log"; exit 1; fi
+          node -e '
+            const fs = require("fs");
+            const h = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/fwarmy-health.json", "utf8"));
+            const want = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            const fail = (m) => { console.error("SMOKE FAIL " + m); process.exit(1); };
+            if (h.ok !== true) fail("health ok != true");
+            if (h.version !== want) fail("version " + h.version + " != " + want);
+            if (!/^[0-9a-f]{16}$/.test(String(h.instanceId || ""))) fail("instanceId shape: " + h.instanceId);
+            if (!/^[0-9a-f]{64}$/.test(String((h.tls || {}).fingerprint || ""))) fail("tls fingerprint shape");
+            console.log("RUNTIME_SMOKE_OK nodeArch=" + process.arch + " version=" + h.version + " instanceId=" + h.instanceId);
+          '
+          test -f "$DATA/expand.json"
+          test -f "$DATA/config.json"
+
       - name: Installer smoke (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
