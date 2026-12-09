@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.31';
+export const VERSION = '0.8.32';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -2036,10 +2036,17 @@ export async function startServer(options = {}) {
     if (!pending.length) return;
     for (const item of pending) {
       try {
+        // 身份锚绑定「从哪个端点取来的」。await 期间端点可能被改（expand-update 会清锚），
+        // 若不复核就把**旧端点**的身份写到指向**新端点**的条目上，等于抵消那条清锚修复。
+        const ep = item.host + ':' + item.port;
         // 信任发现必须用新连接（复用的 keep-alive 连接会沿用握手时那张证书）。
         // 这里**保留出厂 pin**，不像管理页「识别」那样降级为 inspect：先由指纹认证对端，再取身份
         // ⇒ 内置对端没有 TOFU 首触窗口。指纹不符时 peerCall 直接失败，身份不会被写入。
         const r = await peerCall(item, '/api/expand/identify', { auth: false, timeoutMs: 6000, noPool: true });
+        if (item.host + ':' + item.port !== ep) {
+          log('INFO', `扩网：内置对端端点在识别期间已变更（${ep} → ${item.host}:${item.port}），丢弃本次身份结果`);
+          continue;
+        }
         const out = r.json || {};
         if (r.status === 200 && out.ok === true && out.instanceId && out.identityPub) {
           // 内置对端的域名可能解析回本机（例如本站就是那个公共锚点，或 NAT 发夹），
@@ -3523,7 +3530,7 @@ export async function startServer(options = {}) {
     for (const v of ren.values()) for (const x of v.queue) n += Buffer.byteLength(x.env, 'utf8');
     return n;
   }
-  function enqueueLocal(to, env, now = Date.now(), addition = null, addMeta = null) {
+  function enqueueLocal(to, env, now = Date.now(), addition = null, addMeta = null, msgId = '') {
     // 防御性暂停门（入口层已拦）：暂停期间绝不产生新队列条目。
     if (!cfg.accepting) return { ok: false, code: 'not-accepting', body: { ok: false, error: 'not-accepting' }, rejected: 1 };
     const y = ren.get(to);
@@ -3540,7 +3547,10 @@ export async function startServer(options = {}) {
     const envBytes = Buffer.byteLength(env, 'utf8');
     if (queuedBytes + envBytes > QUEUE_BYTE_BUDGET) return { ok: false, code: 'queue-full', body: { ok: false, error: 'queue-full', budgetExceeded: true }, rejected: 1 };
     const id = crypto.randomUUID();
-    queue.push({ id, env, addition: addition || null, addMeta: addition ? (addMeta || null) : null, exp: now + TTL_MS }); // R135g：附加内容随队列条目存储，poll 同序返回
+    // msgId 必须随队列条目存下来：附加内容的规范串是 fwarmy-add|v1|msgId|by|sha(addition)，
+    // 客户端要独立验签就必须拿到 msgId。信封是发送方的载荷且被起源签名覆盖（sha(envelope)），
+    // 中继不能往里塞字段，所以只能由 poll 用同序数组单独下发。
+    queue.push({ id, env, msgId: String(msgId || ''), addition: addition || null, addMeta: addition ? (addMeta || null) : null, exp: now + TTL_MS });
     y.queue = queue;
     queuedBytes += envBytes;
     queuedCount++;
@@ -3763,7 +3773,7 @@ export async function startServer(options = {}) {
     const note = noteMessage(msgId, String(j.origin || ''));
     if (!note.ok) return fail(409, note.reason === 'blacklisted' ? 'message-blacklisted' : 'duplicate-message', { reason: note.detail || note.reason, count: note.count });
 
-    const local = enqueueLocal(to, env, Date.now(), jAddition, addMeta); // 注：用真实时间（与 relay 入口一致；注入时钟只影响 noteMessage 窗口）
+    const local = enqueueLocal(to, env, Date.now(), jAddition, addMeta, msgId); // 注：用真实时间（与 relay 入口一致；注入时钟只影响 noteMessage 窗口）
     if (local.ok) {
       recordExpand('inbound', source, { requests: 1, bytesIn: bytes, relayed: 1, delivered: 1 }, 'queued', cred.id);
       cred.lastAt = now(); cred.lastResult = 'queued';
@@ -5298,9 +5308,14 @@ export async function startServer(options = {}) {
       const item = expand.outbound.find((x) => x.id === String(j.id || ''));
       if (!item) return send(res, 404, { ok: false, error: 'not-found' });
       try {
+        // 与自动固定同一条义务：await 期间端点若被改，旧端点的身份不能写到新端点上。
+        const ep = item.host + ':' + item.port;
         // R185：identify 是**信任发现**调用，必须用新连接——复用的 keep-alive 连接会继续用
         // 握手时那张证书，对端热换证书后会一直报旧指纹，误导信任判断。
         const r = await peerCall(item, '/api/expand/identify', { auth: false, timeoutMs: 6000, noPool: true, tlsOverride: { ...peerTls(item), mode: 'inspect' } });
+        if (item.host + ':' + item.port !== ep) {
+          return send(res, 409, { ok: false, error: 'endpoint-changed', hint: `识别期间对端地址已从 ${ep} 改为 ${item.host}:${item.port}，本次结果已丢弃，请重新识别` });
+        }
         const out = r.json || {};
         item.lastTest = Date.now();
         item.lastTestOk = r.status === 200 && out.ok === true;
@@ -6275,7 +6290,7 @@ export async function startServer(options = {}) {
         const cand = q.slice(0, 50);
         if (!cand.length) {
           v.lastSeen = now;
-          return reply(200, { ok: true, envelopes: [] }, {});
+          return reply(200, { ok: true, envelopes: [], msgIds: [], additions: [], additionMeta: [] }, {});
         }
         // F13：按剩余额度取有界前缀——只剩 1 条额度时也要能取走 1 条，而不是整批 429。
         const yi = [];
@@ -6296,8 +6311,10 @@ export async function startServer(options = {}) {
         q.splice(0, yi.length); // R161：yi 是 q 的连续前缀，直接删队首（原 includes 式 filter 是 O(n×m)）
         queuedCount = Math.max(0, queuedCount - yi.length);
         queuedBytes = Math.max(0, queuedBytes - outBytes);
-        // R135g：附加内容与信封同序返回（无附加 = null），WArmy 客户端据此渲染提示消息
-        return reply(200, { ok: true, envelopes: yi.map((x) => x.env), additions: yi.map((x) => x.addition || null), additionMeta: yi.map((x) => x.addMeta || null) }, { delivered: yi.length, bytesOut: outBytes });
+        // R135g：附加内容与信封同序返回（无附加 = null），WArmy 客户端据此渲染提示消息。
+        // ★四数组同序等长：msgIds 是客户端独立验签附加内容的必需输入（规范串含 msgId），
+        //   缺它客户端只能丢弃全部提示——对恶意运营者的唯一防线就落空了。
+        return reply(200, { ok: true, envelopes: yi.map((x) => x.env), msgIds: yi.map((x) => x.msgId || ''), additions: yi.map((x) => x.addition || null), additionMeta: yi.map((x) => x.addMeta || null) }, { delivered: yi.length, bytesOut: outBytes });
       }
 
       if (req.method === 'POST' && u.pathname === '/api/register') {
@@ -6355,7 +6372,7 @@ export async function startServer(options = {}) {
         const reserved = reserveGate(c, bytes, at);
         if (!reserved.ok) return fail(reserved.code, reserved.error, { scope: reserved.scope, limit: reserved.limit, used: reserved.used });
         reservation = reserved.reservation;
-        const local = enqueueLocal(to, env, at, addition, addMeta);
+        const local = enqueueLocal(to, env, at, addition, addMeta, msgId);
         if (local.ok) {
           const note = noteMessage(msgId, expand.instanceId);
           if (!note.ok) {

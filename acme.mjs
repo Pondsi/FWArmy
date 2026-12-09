@@ -428,16 +428,29 @@ export class AcmeClient {
   }
 
   async _downloadText(url) {
-    const r = await this._req(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/jose+json', accept: 'application/pem-certificate-chain' },
-      body: JSON.stringify(signJws({ privateKey: this.accountKey, url, nonce: this.nonce, kid: this.accountUrl, payload: '' })),
-      signal: AbortSignal.timeout(30_000),
-    });
-    const t = await r.text();
-    if (!r.ok) throw new Error('下载证书失败 HTTP ' + r.status);
-    const n = r.headers.get('replay-nonce'); if (n) this.nonce = n;
-    return t;
+    // 与 _signed 同一条 RFC 8555 §6.5 义务：这也是签名 POST，同样会撞 badNonce。
+    // 此前只有 _signed 有重试，本路径单发即抛 ⇒ 真实 CA 下续期偶发 HTTP 400。
+    // 错误必须带上服务端 detail，否则日志只剩 "HTTP 400"，无法定因。
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!this.nonce) await this.newNonce();
+      const r = await this._req(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/jose+json', accept: 'application/pem-certificate-chain' },
+        body: JSON.stringify(signJws({ privateKey: this.accountKey, url, nonce: this.nonce, kid: this.accountUrl, payload: '' })),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const t = await r.text();
+      const n = r.headers.get('replay-nonce'); if (n) this.nonce = n;
+      if (r.ok) return t;
+      let j = null; try { j = JSON.parse(t); } catch { /* noop */ }
+      const detail = j && j.detail ? j.detail : t.slice(0, 200);
+      const isBadNonce = r.status === 400 && /badNonce/i.test(String((j && j.type) || '') + ' ' + detail);
+      if (isBadNonce && attempt < 2) { this.nonce = null; await this.newNonce(); continue; }
+      const err = new Error(`下载证书失败 HTTP ${r.status}：${detail}`);
+      err.status = r.status; err.detail = detail;
+      throw err;
+    }
+    throw new Error('下载证书失败：badNonce 重试耗尽');
   }
 }
 
