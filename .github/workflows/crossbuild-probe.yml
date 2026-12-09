@@ -11,8 +11,10 @@ name: crossbuild arm64 probe (experiment, never publishes)
 #
 # ⚠ 本 workflow 只做实验与取证：
 #   - 只允许 workflow_dispatch，绝不参与 tag 发布，绝不上传 Release；
-#   - **即使产出看起来正常，也不能据此认为产物可在 Apple Silicon 上运行**——
-#     最终执行验证必须在真实 arm64 macOS 上做，本实验做不到，结论必须如实标注。
+#   - **产出看起来正常不等于产物可在 Apple Silicon 上运行**——执行验证由下面的
+#     verify-on-arm64 在托管真 arm64 macOS 上完成（Linux 段自身给不出这个结论）；
+#   - 即使执行验证通过，日常发布的硬门仍是**各平台原生构建 + 真执行冒烟**，
+#     不会因为本探针通过就改成跨平台交叉发布。
 on:
   workflow_dispatch:
 
@@ -149,13 +151,15 @@ jobs:
         shell: bash
         run: |
           echo '=============================================================='
-          echo 'This probe shows whether a Linux runner can PRODUCE an arm64'
+          echo 'This Linux job shows whether a Linux runner can PRODUCE an arm64'
           echo 'Mach-O with an injected SEA blob and (maybe) an ad-hoc signature.'
           echo ''
           echo 'IT DOES NOT PROVE THE BINARY RUNS ON APPLE SILICON.'
-          echo 'Execution verification requires a real arm64 macOS machine,'
-          echo 'which this probe does not have. Do not ship cross-built'
-          echo 'artifacts until that execution check has been done.'
+          echo 'That proof comes from the verify-on-arm64 job in this same run,'
+          echo 'which executes the artifact on hosted real arm64 macOS.'
+          echo 'If that job is cancelled for runner capacity, the answer is'
+          echo '"not verified this time" - never "verified".'
+          echo 'Do not ship cross-built artifacts based on this Linux job alone.'
           echo '=============================================================='
 
       - name: Upload probe artifact (never a Release)
@@ -166,47 +170,39 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # ★执行验证：没有自有 arm64 Mac，就用 GitHub 托管 arm64 机器**偶尔**验一次。
+  # ★执行验证：没有自有 arm64 Mac，就用 GitHub 托管 arm64 机器验。
   # 这是"交叉构建能否用于发布"的**唯一决定性证据**——产出像 Mach-O 不等于能在 Apple Silicon 上跑。
-  # 注意：本 job 仍依赖稀缺 runner，但它**不是每次发布的硬门**，只在实验时跑；
-  # 一旦验证通过，日常构建就可以全在 Linux 上做，不再受 macOS 容量影响。
-  # 拿不到 runner 时本 job 会被取消——那只是"本次没验成"，不影响任何发布。
+  #
+  # ★R186 沿用生产构建已实证的容量修法（本探针 2026-12-09 首次真派发即撞同一故障：
+  #   verify job 的 runner=""、steps=0、conclusion=cancelled ⇒ 根本没拿到运行器）：
+  #   ① 主用 xcode-27（生产构建实证可获取的标签），不是 macos-14；
+  #   ② 等待放在**申请稀缺 runner 之前**的 ubuntu job 里——写在稀缺 job 内部的等待，
+  #      在"拿不到 runner"这个故障下结构性不可达；
+  #   ③ 换池重试，两次撞同一个稀缺池不改变成功率。
+  # 本 job 不是每次发布的硬门，只在实验时跑；拿不到 runner 只说明"本次没验成"，不影响任何发布。
   verify-on-arm64:
     name: execute cross-built binary on real arm64 macOS
     needs: probe
-    runs-on: macos-14
+    uses: ./.github/workflows/crossbuild-verify.yml
+    with:
+      os: xcode-27
+
+  probe-arm64-capacity-wait:
+    name: wait for arm64 runner capacity (probe)
+    needs: verify-on-arm64
+    if: ${{ always() && !cancelled() && needs.verify-on-arm64.result != 'success' }}
+    runs-on: ubuntu-latest
     steps:
-      - name: Download cross-built artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: crossbuild-arm64-probe
-          path: cross
-
-      - name: Show host arch and binary type
+      - name: Sleep before requesting a scarce runner
         shell: bash
         run: |
-          uname -m
-          sysctl -n machdep.cpu.brand_string || true
-          file cross/FWArmy
-          codesign --verify --strict --verbose=2 cross/FWArmy || echo 'CODESIGN_VERIFY_FAILED'
-          codesign -dv cross/FWArmy 2>&1 | head -12 || true
+          echo 'waiting 300s for hosted macOS arm64 capacity before queuing the alt-pool verify'
+          sleep 300
 
-      - name: Execute it and check the health endpoint
-        shell: bash
-        run: |
-          set +e
-          chmod +x cross/FWArmy
-          mkdir -p tdata
-          ./cross/FWArmy --server --port=8799 --host=127.0.0.1 --data=./tdata --no-open --quiet --no-tray > run.log 2>&1 &
-          PID=$!
-          ok=0
-          for i in $(seq 1 40); do
-            sleep 1
-            if curl -fsS -m 3 http://127.0.0.1:8799/api/health > health.json 2>/dev/null; then ok=1; break; fi
-          done
-          echo "HEALTH_OK=$ok"
-          if [ "$ok" = "1" ]; then cat health.json; echo; fi
-          echo '--- run.log (tail) ---'; tail -20 run.log
-          kill $PID 2>/dev/null
-          if [ "$ok" != "1" ]; then echo 'CROSS_BUILT_BINARY_DID_NOT_RUN'; exit 1; fi
-          echo 'CROSS_BUILT_BINARY_RUNS_ON_ARM64'
+  verify-on-arm64-alt:
+    name: execute cross-built binary on real arm64 macOS (alt pool)
+    needs: [verify-on-arm64, probe-arm64-capacity-wait]
+    if: ${{ always() && !cancelled() && needs.verify-on-arm64.result != 'success' }}
+    uses: ./.github/workflows/crossbuild-verify.yml
+    with:
+      os: macos-14

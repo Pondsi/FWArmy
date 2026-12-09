@@ -1,0 +1,74 @@
+name: crossbuild arm64 execution verify (reusable)
+
+# 被 crossbuild-probe.yml 调用：在**托管真 arm64 macOS** 上执行 Linux 交叉构建出的产物。
+# 抽成可复用工作流，是为了让「换运行器池重试」不必复制整段验证步骤（避免两处漂移）——
+# 与 build-platform.yml 同一理由。
+#
+# ⚠ 只做执行验证，永不参与发布。
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: 'GitHub runner label（须是 arm64 macOS 池）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: execute on ${{ inputs.os }}
+    runs-on: ${{ inputs.os }}
+    steps:
+      # 版本断言要读 package.json，必须先 checkout（只下载产物是不够的）。
+      - uses: actions/checkout@v4
+
+      - name: Download cross-built artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: crossbuild-arm64-probe
+          path: cross
+
+      - name: Show host arch and binary type
+        shell: bash
+        run: |
+          uname -m
+          sysctl -n machdep.cpu.brand_string || true
+          file cross/FWArmy
+          codesign --verify --strict --verbose=2 cross/FWArmy || echo 'CODESIGN_VERIFY_FAILED'
+          codesign -dv cross/FWArmy 2>&1 | head -12 || true
+
+      - name: Execute it and check the health endpoint
+        shell: bash
+        run: |
+          set +e
+          chmod +x cross/FWArmy
+          mkdir -p tdata
+          ./cross/FWArmy --server --port=8799 --host=127.0.0.1 --data=./tdata --no-open --quiet --no-tray > run.log 2>&1 &
+          PID=$!
+          ok=0
+          for i in $(seq 1 40); do
+            sleep 1
+            if curl -fsS -m 3 http://127.0.0.1:8799/api/health > health.json 2>/dev/null; then ok=1; break; fi
+          done
+          echo "HEALTH_OK=$ok"
+          if [ "$ok" = "1" ]; then cat health.json; echo; fi
+          echo '--- run.log (tail) ---'; tail -20 run.log
+          kill $PID 2>/dev/null
+          if [ "$ok" != "1" ]; then echo 'CROSS_BUILT_BINARY_DID_NOT_RUN'; exit 1; fi
+          # 起来还不够：必须证明跑的是**本次交叉构建的那份代码**，不是基座 Node 自带的壳。
+          # ★本段处于 set +e 之下：断言失败必须显式 exit，否则会被末尾的 echo 吞成退出 0（空门）。
+          node -e '
+            const fs=require("fs");
+            const h=JSON.parse(fs.readFileSync("health.json","utf8"));
+            const want=JSON.parse(fs.readFileSync("package.json","utf8")).version;
+            const fail=(m)=>{console.error("VERIFY FAIL "+m);process.exit(1);};
+            if(h.ok!==true) fail("health ok != true");
+            if(h.server!=="fwarmy-relay") fail("server field: "+h.server);
+            if(h.version!==want) fail("version "+h.version+" != "+want);
+            if(!/^[0-9a-f]{16}$/.test(String(h.instanceId||""))) fail("instanceId shape: "+h.instanceId);
+            if(!/^[0-9a-f]{64}$/.test(String((h.tls||{}).fingerprint||""))) fail("tls fingerprint shape");
+            console.log("CROSS_VERIFY_OK arch="+process.arch+" version="+h.version+" instanceId="+h.instanceId);
+          ' || { echo 'CROSS_VERIFY_ASSERTION_FAILED'; exit 1; }
+          echo 'CROSS_BUILT_BINARY_RUNS_ON_ARM64'
