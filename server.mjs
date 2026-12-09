@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.29';
+export const VERSION = '0.8.30';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -1986,6 +1986,9 @@ export async function startServer(options = {}) {
         if (exists.builtin === true && exists.tls && exists.tls.fingerprint !== p.fingerprint) {
           exists.tls.fingerprint = p.fingerprint;
           exists.tls.servername = exists.tls.servername || p.host;
+          // 出厂指纹变了 = 对端重新部署过，身份密钥可能一起换了；清掉旧身份让后台重新固定，
+          // 否则会拿旧公钥一直丢它的正当提示。
+          exists.instanceId = ''; exists.identityPub = '';
           changed = true;
           log('INFO', `扩网：内置公用对端指纹已更新 ${p.host}:${p.port}`);
         }
@@ -2015,6 +2018,46 @@ export async function startServer(options = {}) {
     }
   }
   if (credMigrated) saveExpand();
+
+  // R186：内置对端的身份公钥**开箱即用**固定。内置对端已按出厂指纹固定 TLS，所以身份可以直接从
+  // 已认证通道取得，不需要管理员点「识别」——否则刚装好的实例不固定任何对端，入站提示一律走
+  // 回退路径，"冒充已知对端自签"只有审计没有拦截。用户自建对端仍走人工识别（不擅自固定陌生对端）。
+  let builtinIdentityTimer = null;
+  let builtinIdentityRound = 0;
+  const builtinNeedsIdentity = () => expand.outbound.filter((o) => o.builtin === true && o.enabled !== false && (!o.instanceId || !o.identityPub));
+  function scheduleBuiltinIdentity(delayMs) {
+    if (builtinIdentityTimer) clearTimeout(builtinIdentityTimer);
+    builtinIdentityTimer = setTimeout(() => { builtinIdentityTimer = null; void ensureBuiltinPeerIdentity(); }, delayMs);
+    builtinIdentityTimer.unref();
+  }
+  async function ensureBuiltinPeerIdentity() {
+    if (process.env.FWARMY_DISABLE_BUILTIN_EXPAND === '1') return;
+    const pending = builtinNeedsIdentity();
+    if (!pending.length) return;
+    for (const item of pending) {
+      try {
+        // 信任发现必须用新连接（复用的 keep-alive 连接会沿用握手时那张证书）。
+        // 这里**保留出厂 pin**，不像管理页「识别」那样降级为 inspect：先由指纹认证对端，再取身份
+        // ⇒ 内置对端没有 TOFU 首触窗口。指纹不符时 peerCall 直接失败，身份不会被写入。
+        const r = await peerCall(item, '/api/expand/identify', { auth: false, timeoutMs: 6000, noPool: true });
+        const out = r.json || {};
+        if (r.status === 200 && out.ok === true && out.instanceId && out.identityPub) {
+          item.instanceId = String(out.instanceId).slice(0, 64);
+          item.identityPub = String(out.identityPub).slice(0, 100);
+          item.lastTest = Date.now(); item.lastTestOk = true;
+          // 每固定一条立即落盘：整轮结束才写会让"视图已固定、磁盘还没有"的窗口长达数十秒
+          // （其余对端各 6 秒超时），中途退出就丢掉已建立的信任锚。
+          saveExpand();
+          log('INFO', `扩网：内置对端身份已自动固定 ${item.host}:${item.port}（${item.instanceId}）`);
+        }
+      } catch { /* 对端不可达或指纹不符：退避重试，不阻塞启动、不降级信任 */ }
+    }
+    if (builtinNeedsIdentity().length) {
+      builtinIdentityRound++;
+      scheduleBuiltinIdentity(Math.min(30 * 60_000, 5_000 * builtinIdentityRound));
+    }
+  }
+  scheduleBuiltinIdentity(2_000);
 
   function sideWithBytes(b) {
     const o = { ...normAgg(b) };
@@ -2143,6 +2186,7 @@ export async function startServer(options = {}) {
           addrFrom: p.addrFrom || 'manual', // 'credential' = 地址来自凭证；'manual' = 手填
           createdAt: p.createdAt, lastTest: p.lastTest, lastTestOk: p.lastTestOk,
           instanceId: p.instanceId || '', identityPub: p.identityPub || '',
+          builtin: p.builtin === true, // R186：出厂内置对端（身份自动固定）；用户自建对端仍需人工「识别」
           credentialMasked: p.credential ? ('••••' + String(p.hint || '')) : '',
           stats: perOutbound[p.id] || sideView(emptySide()),
         };
@@ -6764,6 +6808,7 @@ export async function startServer(options = {}) {
     clearInterval(auditTimer);
     clearInterval(addrCheckTimer);
     clearInterval(pubIpTimer);
+    if (builtinIdentityTimer) { clearTimeout(builtinIdentityTimer); builtinIdentityTimer = null; }
     if (statsTimer) clearTimeout(statsTimer);
     if (expandTimer) clearTimeout(expandTimer);
     if (securityTimer) { clearTimeout(securityTimer); securityTimer = null; }

@@ -2683,7 +2683,7 @@ function renderExpand() {
       const ok = st.total.delivered || 0;
       const fail = (st.total.rejected || 0) + (st.total.offline || 0);
       return `<tr><td>${esc(p.name)}<div class="cell-sub">${esc(p.host)}:${p.port || '—'} · ${p.addrFrom === 'credential' ? _t('st.addrFromCred') : _t('st.manual')}</div></td>` +
-        `<td>${tlsTag(p)}<div class="cell-sub">${p.tls && p.tls.fingerprint ? clipFull(p.tls.fingerprint, 16) : '—'}</div></td>` +
+        `<td>${tlsTag(p)}<div class="cell-sub">${p.tls && p.tls.fingerprint ? clipFull(p.tls.fingerprint, 16) : '—'}</div><div class="cell-sub">${p.identityPub ? (p.builtin ? '身份已固定（内置自动）' : '身份已固定') : (p.builtin ? '身份待自动固定' : '身份未固定（点「识别指纹」）')}</div></td>` +
         `<td>${p.enabled ? _t('card.enabled') : _t('card.disabled')}</td>` +
         `<td>${exPeerUsage(st)}</td><td>${num(st.month.requests)} 次<div class="cell-sub">${fmtBytes(st.month.bytes)}</div></td><td>${num(st.total.requests)} 次<div class="cell-sub">${fmtBytes(st.total.bytes)}</div></td>` +
         `<td class="num">${num(ok)} / ${num(fail)}</td><td class="muted">${esc(st.lastResult || '—')}</td>` +
