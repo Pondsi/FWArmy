@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.32';
+export const VERSION = '0.8.33';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -6273,7 +6273,8 @@ export async function startServer(options = {}) {
 
       if (req.method === 'GET' && u.pathname === '/api/lookup') {
         const v = ren.get(String(u.searchParams.get('did') || ''));
-        return reply(200, { ok: true, online: !!(v && Date.now() - v.lastSeen < zaiXianTtl()), boxPub: v ? v.boxPub : '', lastSeen: v ? v.lastSeen : 0 });
+        // boxSig 原样回传，**绝不重签**——重签就成了中继自证，回到攻击原点。
+        return reply(200, { ok: true, online: !!(v && Date.now() - v.lastSeen < zaiXianTtl()), boxPub: v ? v.boxPub : '', boxSig: v ? (v.boxSig || '') : '', lastSeen: v ? v.lastSeen : 0 });
       }
 
       if (req.method === 'GET' && u.pathname === '/api/poll') {
@@ -6322,6 +6323,17 @@ export async function startServer(options = {}) {
         if (!did || !boxPub || !shiJianOk(ts)) return fail(400, 'bad-register');
         if (!yanQianMing(did, `register|${did}|${boxPub}|${ts}`, j.sig)) return fail(401, 'bad-signature');
         try { xPub(boxPub); } catch { return fail(400, 'bad-box-key'); }
+        // boxSig：did 私钥对 `warmy-box|v1|did|boxPub` 的签名，把 boxPub 绑定到 did。
+        // 注册期验签**不足以**防恶意中继（它可以在 lookup 时撒谎），但入口拒一次，
+        // 好过把验不过的证明存下来让每个请求方各踩一次。lookup 原样回传，绝不重签。
+        // 缺失 = 老客户端，按旧路径接受，lookup 回传空串 ⇒ 客户端记未验证审计。
+        let boxSig = '';
+        if (j.boxSig !== undefined && j.boxSig !== null && j.boxSig !== '') {
+          boxSig = String(j.boxSig);
+          if (boxSig.length > 128 || !yanQianMing(did, `warmy-box|v1|${did}|${boxPub}`, boxSig)) {
+            return fail(400, 'bad-box-sig');
+          }
+        }
         const jiu = ren.get(did);
         if (!jiu && ren.size >= REN_MAX) {
           let oldest = null, oldestSeen = Infinity;
@@ -6334,7 +6346,7 @@ export async function startServer(options = {}) {
             if (presenceEvicted % 100 === 1) log('WARN', '在线表达到硬上限 ' + REN_MAX + '，已淘汰最久未见的来源（累计 ' + presenceEvicted + ' 条）');
           }
         }
-        ren.set(did, { boxPub, lastSeen: Date.now(), queue: jiu ? jiu.queue : [] });
+        ren.set(did, { boxPub, boxSig, lastSeen: Date.now(), queue: jiu ? jiu.queue : [] });
         // DHT 发现：注册即把「该客户端当前所在中继站 = 本站」签入 DHT（异步，失败只记日志）。
         if (cfg.dht.enabled && dhtNodes[0]) void dhtPublishLocator(did);
         // 回执带上本站身份：客户端可在**凭据认证通道内** TOFU 固定中继身份（WArmy R416 §3）。

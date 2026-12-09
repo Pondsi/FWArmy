@@ -686,6 +686,16 @@ export class DhtJieDian {
       announcedAt: this.now(),
       bieMing: this.opts.nodeId,
     };
+    // seq 必须跨重启单调：seqLocal/seqSeen 都是内存态，进程重启后从 0 起，
+    // 而远端的防回滚判据是 env.s <= seen 即拒收 ⇒ 重启后所有发布都会被对端丢掉，
+    // 直到号爬回旧值（实测重启把 seq 从 332 重置到 10，此后 9/9 发布零回执）。
+    // 这里先向网络查一次本站记录，用 query 内部的 acceptRecord 刷新 seqSeen，
+    // nextSeq 再取 max(本地, 已见)+1 ⇒ 自愈，且同时覆盖"另一台设备发过更高号"的情形。
+    // 查询失败不阻塞发布：退化为本地计数，与修复前行为一致。
+    if (args.seq === undefined) {
+      // 必须带上同一批 seeds：重启后路由表为空，不给种子就查不到对端，seq 仍会归零。
+      try { await this.query(args.zhiWen, { seeds: Array.isArray(args.seeds) ? args.seeds : [] }); } catch { /* 查不到就按本地计数发 */ }
+    }
     const seq = args.seq ?? this.nextSeq(key);
     const env = qianMingJiLuFeng({
       zhiWen: this.opts.zhiWen, publicKeyRaw: this.opts.publicKeyRaw, sign: this.opts.sign,
