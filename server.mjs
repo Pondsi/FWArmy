@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.37';
+export const VERSION = '0.8.38';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -319,6 +319,31 @@ export function additionCanonical({ msgId, addition, by }) {
 }
 export function isMessageId(v) {
   return typeof v === 'string' && v.length >= 8 && v.length <= MAX_MSG_ID && /^[A-Za-z0-9_.:-]+$/.test(v);
+}
+
+/* DHT 出站择节点 + 失败转移。监听多个 UDP 端口是为了可达性冗余，出站若只用第一个，
+ * 该端口入站被中间设备丢弃时整个 DHT 客户端全死，而另一个完好的 socket 从不被使用
+ * （真机实测：源端口 443 收不到回包、62666 正常，产品 rpcSent==rpcTimeout）。
+ * health 是 node -> {ok} 的证据表：引导成功或出站达标记 1，失败记 0，下次自动换节点。 */
+export function orderDhtOutNodes(nodes, health) {
+  const ok = (n) => ((health.get(n)?.ok || 0) > 0 ? 1 : 0);
+  return nodes.filter((n) => n.listening).sort((a, b) => ok(b) - ok(a));
+}
+export async function dhtOutAttempt(nodes, health, op, good = (r) => r && r.ok !== false) {
+  const ordered = orderDhtOutNodes(nodes, health);
+  if (!ordered.length) return { ok: false, error: 'dht-not-running' };
+  let last = { ok: false, error: 'dht-not-running' };
+  for (const node of ordered) {
+    try {
+      const r = await op(node);
+      if (good(r)) { health.set(node, { ok: 1, at: Date.now() }); return r; }
+      last = r || last;
+    } catch (e) {
+      last = { ok: false, error: String((e && e.message) || e).slice(0, 200) };
+    }
+    health.set(node, { ok: 0, at: Date.now() });
+  }
+  return last;
 }
 
 /** 本机是否支持 ML-DSA-65（Node 24 / OpenSSL 3.5 起原生）。探测一次后缓存。 */
@@ -2893,6 +2918,10 @@ export async function startServer(options = {}) {
     const def = process.env.FWARMY_DISABLE_DEFAULT_ANCHOR === '1' ? [] : guiFanAnChors(DEFAULT_ANCHORS);
     return [...def, ...cfg.dht.anchors];
   }
+  /* 出站节点择优与失败转移：见 orderDhtOutNodes / dhtOutAttempt。 */
+  const dhtNodeHealth = new Map();
+  function dhtOutNodes() { return orderDhtOutNodes(dhtNodes, dhtNodeHealth); }
+  function dhtOutTry(op, good) { return dhtOutAttempt(dhtNodes, dhtNodeHealth, op, good); }
   /** 锚点引导：至少一个成功即发布本站记录并收工（之后靠 DHT 迭代查询自持）；全部失败则指数退避重试（可恢复）。 */
   async function dhtYindaoLoop(node) {
     for (;;) {
@@ -2906,6 +2935,7 @@ export async function startServer(options = {}) {
         return;
       }
       const r = await node.yindao(seeds);
+      dhtNodeHealth.set(node, { ok: r.ok, at: Date.now() });
       dhtState.lastYindao = { ok: r.ok, failed: r.failed, at: Date.now() };
       if (r.ok > 0) {
         log('INFO', `[dht] 锚点引导成功 ${r.ok}/${seeds.length}，路由表 ${node.contactCount}；发布本站记录`);
@@ -2921,21 +2951,22 @@ export async function startServer(options = {}) {
     const prev = dhtPublishInflight.get(zhiWen);
     if (prev) return prev;
     const task = (async () => {
-      const node = dhtNodes[0];
-      if (!node || !node.listening) return { ok: false, error: 'dht-not-running' };
-      try {
-        const r = await node.publish({ zhiWen, record, seeds: yindaoSeeds() });
+      if (!dhtOutNodes().length) return { ok: false, error: 'dht-not-running' };
+      const r = await dhtOutTry(
+        (node) => node.publish({ zhiWen, record, seeds: yindaoSeeds() }),
+        (p) => !!(p && p.storedOn && p.storedOn.length),
+      );
+      if (r && r.key) {
         dhtState.lastPublishAt = Date.now();
         dhtState.lastPublishSeq = r.seq;
         dhtState.lastStoredOn = r.storedOn;
         dhtState.lastError = '';
         dhtState.selfPublishes += 1;
         return { ok: true, key: r.key, seq: r.seq, storedOn: r.storedOn };
-      } catch (e) {
-        dhtState.lastError = String((e && e.message) || e).slice(0, 200);
-        log('WARN', `[dht] 发布失败：${dhtState.lastError}`);
-        return { ok: false, error: dhtState.lastError };
       }
+      dhtState.lastError = String((r && r.error) || 'publish-failed').slice(0, 200);
+      log('WARN', `[dht] 发布失败：${dhtState.lastError}`);
+      return { ok: false, error: dhtState.lastError };
     })();
     dhtPublishInflight.set(zhiWen, task);
     try { return await task; } finally { if (dhtPublishInflight.get(zhiWen) === task) dhtPublishInflight.delete(zhiWen); }
@@ -3000,8 +3031,7 @@ export async function startServer(options = {}) {
   }
   /** 10 分钟保鲜：重发本站记录与「接近过期」的在线客户端定位记录（每轮最多 200 个，最旧优先）。 */
   async function dhtRefreshLoop() {
-    const node = dhtNodes[0];
-    if (!cfg.dht.enabled || !node || !node.listening) return;
+    if (!cfg.dht.enabled || !dhtOutNodes().length) return;
     await dhtPublishSelf();
     const nowMs = Date.now();
     for (const [did, at] of didLastPub) {
@@ -3023,12 +3053,11 @@ export async function startServer(options = {}) {
   dhtRefreshTimer.unref();
   /** 投递失败时定位目标：查 DHT 得到目标所在中继站的地址/身份；查不到返回 null，不阻塞原转发路径。 */
   async function dhtRouteTarget(to, timeoutMs = 1000) {
-    const node = dhtNodes[0];
-    if (!node || !node.listening || !cfg.dht.routeByDht) return null;
+    if (!dhtOutNodes().length || !cfg.dht.routeByDht) return null;
     const loc = dhtLocatorRecord(to);
     if (!loc) return null;
     const r = await Promise.race([
-      node.query(loc.zhiWen, { requireDecrypt: true, seeds: yindaoSeeds() }).catch(() => null),
+      dhtOutTry((node) => node.query(loc.zhiWen, { requireDecrypt: true, seeds: yindaoSeeds() })).catch(() => null),
       sleep(Math.max(1, timeoutMs)).then(() => null),
     ]);
     if (!r || !r.ok || !r.record) return null;
@@ -3048,6 +3077,9 @@ export async function startServer(options = {}) {
       protocol: DHT_PROTOCOL,
       enabled: cfg.dht.enabled,
       running: !!(node && node.listening),
+      // stats 是首节点的；出站可能已改走别的端口，故单列实际出站节点，
+      // 否则运维看到首节点 rpcSent==rpcTimeout 会以为 DHT 仍然是死的。
+      outbound: (() => { const o = dhtOutNodes()[0]; return o ? { port: o.address.port, proven: (dhtNodeHealth.get(o)?.ok || 0) > 0 } : null; })(),
       udps: dhtNodes.filter((n) => n.listening).map((n) => n.address),
       udp: node ? node.address : null,
       advertised: { host: adv.host, port: adv.port, source: addrStates.some((a) => a.manual && a.enabled && a.valid) ? 'manual' : 'auto' },
@@ -5657,11 +5689,10 @@ export async function startServer(options = {}) {
       const j = await body(req);
       const fp = String(j.fingerprint || '').trim();
       if (!fp || !/^[A-Z2-7]{40,60}$/.test(fp)) return send(res, 400, { ok: false, error: 'bad-fingerprint' });
-      const node = dhtNodes[0];
-      if (!node || !node.listening) {
+      if (!dhtOutNodes().length) {
         return send(res, 200, { ok: true, found: false, error: 'dht-not-running', dht: dhtPublicView() });
       }
-      const r = await node.query(fp, { requireDecrypt: true, seeds: yindaoSeeds() }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+      const r = await dhtOutTry((node) => node.query(fp, { requireDecrypt: true, seeds: yindaoSeeds() }));
       return send(res, 200, {
         ok: true, found: r.ok === true, record: r.record || null,
         attempts: r.attempts || [], rejected: r.rejected || [], error: r.error || '',
@@ -6416,7 +6447,7 @@ export async function startServer(options = {}) {
         }
         ren.set(did, { boxPub, boxSig, lastSeen: Date.now(), queue: jiu ? jiu.queue : [] });
         // DHT 发现：注册即把「该客户端当前所在中继站 = 本站」签入 DHT（异步，失败只记日志）。
-        if (cfg.dht.enabled && dhtNodes[0]) void dhtPublishLocator(did);
+        if (cfg.dht.enabled && dhtOutNodes().length) void dhtPublishLocator(did);
         // 回执带上本站身份：客户端可在**凭据认证通道内** TOFU 固定中继身份（WArmy R416 §3）。
         // 字段名与 /api/expand/identify 一致：instanceId + identityPub（raw32 Ed25519，标准 base64）。
         return reply(200, { ok: true, online: true, instanceId: expand.instanceId, identityPub: expand.identity.pub });

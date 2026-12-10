@@ -34,8 +34,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.37/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.37/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.38/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.38/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -187,6 +187,7 @@ FWArmy is a single event-driven process designed to stay responsive under large 
 - Coalesced DHT publishes per target, preventing registration bursts from creating overlapping RPC storms.
 - **DHT publishing recovers across restarts.** The publish sequence is in-memory, so a restart used to renumber from zero while peers still remembered the higher value and rejected every later publish through the anti-rollback check — permanently, once the record TTL expired and a query could no longer retrieve it. Rejections now carry the peer's seen value; the publisher jumps above it, re-signs and retries once. This matters because the public anchor restarts on a schedule.
 - DHT bootstrap skips the node's own address/port and probes up to four anchors in parallel, avoiding NAT-hairpin stalls.
+- **Outbound DHT fails over across listening UDP ports.** Listening on several ports is reachability redundancy, but every outbound RPC used to go through the first node only. When a middlebox drops replies addressed to that source port, the whole DHT client went silent (`rpcSent == rpcTimeout`) while a perfectly working socket on another port sat unused. Outbound now picks a node with proven reachability, tries the others on failure, and remembers which one worked. Measured on a real device: source port 443 received no replies while 62666 and ephemeral ports did, with no firewall block rule present.
 - Local DHT service/locator records have a 30-minute TTL plus LRU key/byte caps; offline locator bookkeeping is pruned.
 - DHT contacts learned only from a peer's reply are kept unverified: they are never re-advertised, expire after 10 minutes, and cannot evict a directly observed node from a full bucket. Record timestamp tolerance is derived from the record TTL so a record cannot be stored yet rejected as stale.
 - The **builtin public credentials** pass a per-IP token bucket first (half the credential budget, standard `429` with `Retry-After`/`RateLimit-*` headers), because one source could otherwise exhaust the network-wide shared budget. Credentials you create yourself are exempt. Per-minute limits are capped at **10000**; values configured above that fall back to the global default on load (they are not clamped).

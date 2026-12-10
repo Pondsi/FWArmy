@@ -1,9 +1,10 @@
 data/
 dist/
 .build/
+node_modules/
 *.log
 sea-prep.blob
 
-# temp scratch files (gate runs, smoke tests)
+# 测试临时文件
 .tmp-*
 out/
