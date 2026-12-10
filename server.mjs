@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.35';
+export const VERSION = '0.8.36';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -4258,7 +4258,9 @@ export async function startServer(options = {}) {
   }
   function updatePlatform() {
     if (process.platform === 'win32' && process.arch === 'x64') return 'win-x64';
-    if (process.platform === 'darwin' && (process.arch === 'x64' || process.arch === 'arm64')) return 'macos-' + process.arch;
+    // 不再发布 macos-arm64 原生包：Apple Silicon 经 Rosetta 2 跑 x64 包，
+    // 故 darwin 一律取 macos-x64 更新源，否则 arm64 原生 Node 会去找不存在的资产。
+    if (process.platform === 'darwin' && (process.arch === 'x64' || process.arch === 'arm64')) return 'macos-x64';
     if (process.platform === 'linux' && process.arch === 'x64') return 'linux-x64';
     return '';
   }

@@ -36,7 +36,7 @@ export function compareVersion(a, b) {
 export function assetSuffix(platform) {
   if (platform === 'win-x64') return '-win-x64.zip';
   if (platform === 'macos-x64') return '-macos-x64.tar.gz';
-  if (platform === 'macos-arm64') return '-macos-arm64.tar.gz';
+
   if (platform === 'linux-x64') return '-linux-x64.tar.gz';
   return '';
 }

@@ -1,7 +1,7 @@
 name: release watchdog (bounded auto-retry)
 
 # ★R186 档三第三项：自动重触发，不需要人工去 Actions 页面点重跑。
-# 背景：macOS arm64 托管运行器容量不足时 job 会在排队中被取消，Publish 被跳过 ⇒
+# 背景：任一平台 job 失败/被取消都会让 Publish 被跳过 ⇒
 # tag 推了但 Release 不存在。C 方案已让"等容量"在 run 内可达，本 watchdog 处理
 # "整个 run 已经结束但仍然没有 Release"的残留情况。
 #

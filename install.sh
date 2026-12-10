@@ -1,18 +1,18 @@
 #!/bin/sh
 # FWArmy 无证书安装器（macOS / Linux）
 #
-#   curl -fsSL https://github.com/Pondsi/FWArmy/releases/download/v0.8.35/install.sh | sh
+#   curl -fsSL https://github.com/Pondsi/FWArmy/releases/download/v0.8.36/install.sh | sh
 #
 # 做四件事：下载本平台单文件、校验 SHA256、装到用户目录、生成可双击入口。
 # 不请求管理员权限，不启动服务，不覆盖已有的 data/（凭据/统计/日志）。
 #
 # 可用环境变量：
-#   FWARMY_VERSION  指定版本（默认 0.8.35）
+#   FWARMY_VERSION  指定版本（默认 0.8.36）
 #   FWARMY_HOME     指定安装目录
 #   FWARMY_BASE     指定下载源（默认 GitHub Release；本地测试可传目录）
 set -eu
 
-VERSION="${FWARMY_VERSION:-0.8.35}"
+VERSION="${FWARMY_VERSION:-0.8.36}"
 REPO="${FWARMY_REPO:-Pondsi/FWArmy}"
 BASE="${FWARMY_BASE:-https://github.com/$REPO/releases/download/v$VERSION}"
 
@@ -23,9 +23,10 @@ ARCH=$(uname -m 2>/dev/null || echo unknown)
 case "$OS" in
   Darwin)
     case "$ARCH" in
-      arm64) PLATFORM=macos-arm64 ;;
+      # 不再提供 macos-arm64 原生包：Apple Silicon 用 x64 包经 Rosetta 2 运行。
+      arm64) PLATFORM=macos-x64; echo "提示：Apple Silicon 将安装 x64 版本，经 Rosetta 2 运行（首次可能提示安装 Rosetta）。" ;;
       x86_64) PLATFORM=macos-x64 ;;
-      *) fail "不支持的 macOS 架构：$ARCH（目前提供 arm64 / x86_64）" ;;
+      *) fail "不支持的 macOS 架构：$ARCH（macOS 统一提供 x64 包，Apple Silicon 经 Rosetta 2 运行）" ;;
     esac
     INSTALL_DIR="${FWARMY_HOME:-$HOME/Applications/FWArmy}"
     ;;

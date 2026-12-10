@@ -1,7 +1,7 @@
 name: FWArmy platform build (reusable)
 
 # 被 build.yml 调用：单个平台的构建 + 打包 + 安装脚本冒烟 + 产物上传。
-# 抽成可复用工作流，是为了让 macOS arm64 的「换运行器重试」不必复制整段步骤（避免两处漂移）。
+# 抽成可复用工作流，便于各平台共用同一段步骤（避免多处漂移）。
 on:
   workflow_call:
     inputs:
@@ -10,11 +10,11 @@ on:
         required: true
         type: string
       platform:
-        description: 'win-x64 | macos-x64 | macos-arm64 | linux-x64'
+        description: 'win-x64 | macos-x64 | linux-x64'
         required: true
         type: string
       wait_seconds:
-        description: '可选：开工前先等待若干秒（arm64 重试用，等托管运行器容量恢复）'
+        description: '可选：开工前先等待若干秒（重试用，等托管运行器容量恢复）'
         required: false
         type: number
         default: 0
@@ -51,7 +51,7 @@ jobs:
           node --check build-sea.mjs
           node --check packaging/package.mjs
           node --check packaging/files.mjs
-          node -e "import('./packaging/files.mjs').then(m => { for (const p of ['win-x64','macos-x64','macos-arm64','linux-x64']) { if (!m.packageFiles(p).length || !m.distFiles(p).length) process.exit(1); } })"
+          node -e "import('./packaging/files.mjs').then(m => { for (const p of ['win-x64','macos-x64','linux-x64']) { if (!m.packageFiles(p).length || !m.distFiles(p).length) process.exit(1); } })"
           test -f sponsors/wxd.png
           test -f sponsors/zfbd.png
 
@@ -102,8 +102,8 @@ jobs:
         run: |
           set -euo pipefail
           # 为什么必须真跑：--version 只证明二进制能启动并打印字符串，证明不了 SEA blob 里的
-          # 服务代码能起监听、生成身份、自签 TLS。macos-arm64 跑在托管 arm64 硬件上，这就是
-          # 在没有自有 arm64 Mac 的情况下做**真实执行验证**的等价路径（交叉构建实验做不到）。
+          # 服务代码能起监听、生成身份、自签 TLS。这就是
+          # 在没有自有 Mac 的情况下做**真实执行验证**的等价路径（交叉构建实验做不到）。
           TMPINST="$RUNNER_TEMP/fwarmy-install-dir"
           DATA="$RUNNER_TEMP/fwarmy-smoke-data"
           rm -rf "$DATA"; mkdir -p "$DATA"

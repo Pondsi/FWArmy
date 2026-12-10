@@ -34,8 +34,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.35/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.35/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.36/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.36/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -47,7 +47,8 @@ WArmy A ── register / heartbeat / poll ──► FWArmy ◄── relay (que
 
 ## Requirements
 
-- **OS:** Windows 10/11 x64, macOS (Intel or Apple Silicon), Linux x64.
+- **OS:** Windows 10/11 x64, macOS (Intel native; Apple Silicon via Rosetta 2), Linux x64.
+- **macOS packaging:** a single **x64** package is shipped. Apple Silicon runs it through **Rosetta 2** (macOS prompts to install Rosetta on first use). Native macos-arm64 packages are no longer produced. This is a support-scope change, not a silent default change.
 - **Runtime:** none for release binaries.
 - **Network:** a reachable address — a public IP is the intended deployment. **A domain name is not required and neither is a certificate**: the default self-signed certificate plus fingerprint pinning works by IP, and the phone port also accepts plaintext `ws://`.
 - **Optional build tools:** Node.js 24, pinned build dependencies in `package-lock.json`.

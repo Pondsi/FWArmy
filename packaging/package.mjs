@@ -32,8 +32,8 @@ const OUT = path.resolve(ROOT, String(arg('out', 'out')));
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 const NAME = `FWArmy-${VERSION}-${PLATFORM}`;
 
-if (!/^(win-x64|macos-x64|macos-arm64|linux-x64)$/.test(PLATFORM)) {
-  console.error('用法：node packaging/package.mjs --platform=win-x64|macos-x64|macos-arm64|linux-x64');
+if (!/^(win-x64|macos-x64|linux-x64)$/.test(PLATFORM)) {
+  console.error('用法：node packaging/package.mjs --platform=win-x64|macos-x64|linux-x64');
   process.exit(2);
 }
 if (!fs.existsSync(DIST)) {
