@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.34';
+export const VERSION = '0.8.35';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -319,6 +319,60 @@ export function additionCanonical({ msgId, addition, by }) {
 }
 export function isMessageId(v) {
   return typeof v === 'string' && v.length >= 8 && v.length <= MAX_MSG_ID && /^[A-Za-z0-9_.:-]+$/.test(v);
+}
+
+/** 本机是否支持 ML-DSA-65（Node 24 / OpenSSL 3.5 起原生）。探测一次后缓存。 */
+let _pqcSupported = null;
+export function pqcSupported() {
+  if (_pqcSupported !== null) return _pqcSupported;
+  try { crypto.generateKeyPairSync('ml-dsa-65'); _pqcSupported = true; } catch { _pqcSupported = false; }
+  return _pqcSupported;
+}
+const MLDSA_PUB_RAW = 1952, MLDSA_SIG_BYTES = 3309;
+const b64uToBuf = (s) => Buffer.from(String(s || ''), 'base64url');
+const mlDsaPub = (rawB64u) => {
+  const raw = b64uToBuf(rawB64u);
+  if (raw.length !== MLDSA_PUB_RAW) throw new Error('bad-pq-pub-length');
+  // JWK AKP 是 OpenSSL 3.5 的原生入口，避免手工拼 SPKI 前缀。
+  return crypto.createPublicKey({ key: { kty: 'AKP', alg: 'ML-DSA-65', pub: String(rawB64u) }, format: 'jwk' });
+};
+
+/**
+ * 隧道签名双栈判定（pqc/1）。三处签名点（open / renew / agent）共用本函数，
+ * 避免"同一修法只做一处"。
+ *
+ * ★关键不变式：**双签时 ML-DSA 验签失败不得回退 Ed25519**。
+ *   否则攻击者只要让 PQ 签名失效就能降级到弱算法。回退只允许发生在
+ *   **本机根本不支持 ML-DSA** 的情况。
+ * 返回 { ok, alg } 或 { ok:false, error }。
+ */
+export function verifyTunnelSig({ canonical, pub, sig, pubPq, sigPq }) {
+  const hasPq = !!(pubPq && sigPq);
+  const hasClassic = !!(pub && sig);
+  const msg = Buffer.from(String(canonical), 'utf8');
+  const classicOk = () => {
+    try {
+      const raw = Buffer.from(String(pub || ''), 'base64');
+      const k = crypto.createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw]), format: 'der', type: 'spki' });
+      return crypto.verify(null, msg, k, Buffer.from(String(sig || ''), 'base64'));
+    } catch { return false; }
+  };
+  if (hasPq && pqcSupported()) {
+    let pqOk = false;
+    try {
+      const s = b64uToBuf(sigPq);
+      if (s.length !== MLDSA_SIG_BYTES) return { ok: false, error: 'bad-pq-sig-length' };
+      pqOk = crypto.verify(null, msg, mlDsaPub(pubPq), s);
+    } catch { pqOk = false; }
+    // 不支持回退：PQ 存在且本机支持，失败就是失败。
+    return pqOk ? { ok: true, alg: 'ml-dsa-65' } : { ok: false, error: 'bad-pq-signature' };
+  }
+  if (hasPq && !pqcSupported()) {
+    if (!hasClassic) return { ok: false, error: 'pq-unsupported' };
+    return classicOk() ? { ok: true, alg: 'ed25519' } : { ok: false, error: 'bad-signature' };
+  }
+  if (!hasClassic) return { ok: false, error: 'bad-signature' };
+  return classicOk() ? { ok: true, alg: 'ed25519' } : { ok: false, error: 'bad-signature' };
 }
 const msgKey = (msgId) => sha('msg|' + msgId).slice(0, 32);
 
@@ -3874,8 +3928,10 @@ export async function startServer(options = {}) {
     const ttlSec = Math.floor(Number(j.ttlSec) || cfg.tunnel.ttlSecDefault);
     if (!/^[A-Za-z0-9+/=]{20,200}$/.test(agentPub)) return send(res, 400, { ok: false, error: 'bad-agent-pub' });
     if (!shiJianOk(j.ts)) return send(res, 401, { ok: false, error: 'bad-signature' });
-    if (!yanQianMing(agentPub, `tunnel-open|${agentPub}|${ttlSec}|${j.ts}`, j.sig)) return send(res, 401, { ok: false, error: 'bad-signature' });
-    const r = tunnelHub.open({ agentPub, ttlSec, credId: c.id });
+    const vOpen = verifyTunnelSig({ canonical: `tunnel-open|${agentPub}|${ttlSec}|${j.ts}`, pub: agentPub, sig: j.sig, pubPq: j.agentPubPq, sigPq: j.sigPq });
+    if (!vOpen.ok) return send(res, 401, { ok: false, error: vOpen.error });
+    tunnelHub.noteSigAlg(c.id, vOpen.alg);
+    const r = tunnelHub.open({ agentPub, ttlSec, credId: c.id, agentPubPq: String(j.agentPubPq || '') });
     if (!r.ok) return send(res, r.error === 'tunnel-limit' ? 503 : 400, { ok: false, error: r.error });
     // 记账：上游 gate(c) 已挂闸，但若不 record，速率窗口计数永远为 0，
     // 低限额凭据（如 ratePerMin=5）就能无限开通隧道、绕过自己的限额。R348 §6-③ 实测发现。
@@ -3892,8 +3948,10 @@ export async function startServer(options = {}) {
     const ttlSec = Math.floor(Number(j.ttlSec) || cfg.tunnel.ttlSecDefault);
     if (!/^[0-9a-f]{32}$/.test(tid)) return send(res, 400, { ok: false, error: 'bad-tid' });
     if (!shiJianOk(j.ts)) return send(res, 401, { ok: false, error: 'bad-signature' });
-    if (!yanQianMing(agentPub, `tunnel-renew|${tid}|${ttlSec}|${j.ts}`, j.sig)) return send(res, 401, { ok: false, error: 'bad-signature' });
-    const r = tunnelHub.renew({ tid, ttlSec, agentPub });
+    const vRen = verifyTunnelSig({ canonical: `tunnel-renew|${tid}|${ttlSec}|${j.ts}`, pub: agentPub, sig: j.sig, pubPq: j.agentPubPq, sigPq: j.sigPq });
+    if (!vRen.ok) return send(res, 401, { ok: false, error: vRen.error });
+    tunnelHub.noteSigAlg(c.id, vRen.alg);
+    const r = tunnelHub.renew({ tid, ttlSec, agentPub, agentPubPq: String(j.agentPubPq || '') });
     if (!r.ok) return send(res, r.error === 'unknown-tunnel' ? 404 : 403, { ok: false, error: r.error });
     record(c); // 与 open 同理：不记账则续期可无限刷，绕过凭据限额
     return send(res, 200, { ok: true, expiresAt: r.expiresAt, ttlSec: r.ttlSec, clamped: r.clamped === true, ttlSecMax: r.ttlSecMax });
@@ -6526,7 +6584,10 @@ export async function startServer(options = {}) {
         const t = tunnelHub.tunnels.get(tid);
         if (!t) return deny();
         const ts = u.searchParams.get('ts'), sig = u.searchParams.get('sig');
-        if (!shiJianOk(ts) || !yanQianMing(t.agentPub, `tunnel-agent|${tid}|${ts}`, sig)) return deny();
+        if (!shiJianOk(ts)) return deny();
+        const vAg = verifyTunnelSig({ canonical: `tunnel-agent|${tid}|${ts}`, pub: t.agentPub, sig, pubPq: t.agentPubPq, sigPq: u.searchParams.get('sigPq') });
+        if (!vAg.ok) return deny();
+        tunnelHub.noteSigAlg(c.id, vAg.alg);
         if (!writeHandshakeOk(socket, req)) return deny();
         tunnelHub.attachAgent({ tid, socket, agentPub: t.agentPub, req });
         return;

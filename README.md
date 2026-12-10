@@ -34,8 +34,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.34/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.34/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.35/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.35/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -182,6 +182,7 @@ FWArmy is a single event-driven process designed to stay responsive under large 
 - O(1) credential-hash lookup for inbound expand authentication.
 - Incremental global counters, queue counts, and queue-byte accounting.
 - Cached credential ordering; pagination no longer re-sorts the full credential set on every request.
+<li><b>Tunnel signature dual-stack (pqc/1).</b> Besides Ed25519 a client may carry agentPubPq/sigPq (ML-DSA-65, base64url). All three signature sites share one decision: when both are present and this host supports ML-DSA, the PQ signature is verified first and a PQ failure rejects outright - it never falls back to Ed25519, since that would let an attacker downgrade by invalidating the PQ signature. Fallback happens only when the host lacks ML-DSA. PQ and classic public keys are stored side by side and both are bound to the tid on renew. The admin view reports sigAlgByCred/sigAlgTotals per credential (not per IP, which is the rate-limit dimension), counting only successful verifications. Until clients adopt it the live path remains classic; no post-quantum claim is made.</li>
 - Coalesced DHT publishes per target, preventing registration bursts from creating overlapping RPC storms.
 - **DHT publishing recovers across restarts.** The publish sequence is in-memory, so a restart used to renumber from zero while peers still remembered the higher value and rejected every later publish through the anti-rollback check — permanently, once the record TTL expired and a query could no longer retrieve it. Rejections now carry the peer's seen value; the publisher jumps above it, re-signs and retries once. This matters because the public anchor restarts on a schedule.
 - DHT bootstrap skips the node's own address/port and probes up to four anchors in parallel, avoiding NAT-hairpin stalls.

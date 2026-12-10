@@ -109,6 +109,9 @@ export class TunnelHub {
     this.peerIps = new Map();
     this.instanceBytes = { minute: 0, count: 0, bytes: 0 };
     this.stats = { opened: 0, closed: 0, peerAccepted: 0, peerRejected: 0, framesRelayed: 0, bytesRelayed: 0, droppedNoAgent: 0, droppedNoPeer: 0, rejectedLimit: 0 };
+    // pqc/1 迁移判据：按**凭据/实例**维度统计算法占比，**不按 IP**——
+    // per-IP 是限速维度，混用会让单 IP 多客户端扭曲迁移判据（草案 §6）。
+    this.sigAlgByCred = new Map();
     this.gcTimer = setInterval(() => this.gc(), 30_000);
     this.gcTimer.unref();
   }
@@ -132,7 +135,7 @@ export class TunnelHub {
    * 申请（或续期由 /api/tunnel/renew 处理）一条隧道。
    * @returns {{ok:true,tid:string,expiresAt:number}|{ok:false,error:string}}
    */
-  open({ agentPub, ttlSec, credId }) {
+  open({ agentPub, ttlSec, credId, agentPubPq }) {
     if (!this.enabled()) return { ok: false, error: 'tunnel-disabled' };
     if (this.frozen()) return { ok: false, error: 'not-accepting' };
     if (!agentPub || !/^[\w+/=-]{20,200}$/.test(String(agentPub))) return { ok: false, error: 'bad-agent-pub' };
@@ -149,6 +152,8 @@ export class TunnelHub {
     const at = this.now();
     this.tunnels.set(tid, {
       tid, agentPub: String(agentPub), credId: credId || '',
+      // pqc/1：PQ 公钥与经典公钥并列存储，迁移期两把都在，换算法=新增不是替换。
+      agentPubPq: agentPubPq ? String(agentPubPq) : '',
       createdAt: at, expiresAt: at + ttl * 1000,
       agent: null, peers: new Set(), graceUntil: 0,
       bytes: { minute: 0, count: 0, bytes: 0 },
@@ -161,12 +166,14 @@ export class TunnelHub {
   }
 
   /** 续期（单独端点，canonical = tunnel-renew|{tid}|{ttlSec}|{ts}）。 */
-  renew({ tid, ttlSec, agentPub }) {
+  renew({ tid, ttlSec, agentPub, agentPubPq }) {
     const t = this.tunnels.get(String(tid || ''));
     if (!t) return { ok: false, error: 'unknown-tunnel' };
     if (t.revoked) return { ok: false, error: 'revoked' };
     // tid 与 agentPub 绑定：续期方必须是同一身份（防 tid 泄露后被他人接管）
     if (agentPub && String(agentPub) !== t.agentPub) return { ok: false, error: 'agent-pub-mismatch' };
+    // PQ 公钥同样绑定 tid：续期不得偷换 PQ 身份。
+    if (agentPubPq && t.agentPubPq && String(agentPubPq) !== t.agentPubPq) return { ok: false, error: 'agent-pq-pub-mismatch' };
     const cfg = this.cfg();
     const askedRaw = Number(ttlSec);
     const asked = Number.isFinite(askedRaw) && askedRaw !== 0 ? askedRaw : null;
@@ -406,6 +413,14 @@ export class TunnelHub {
   /* ─────────────── 视图 ─────────────── */
 
   /** 管理面列表（不含任何帧内容；tid 只显示前 12 位，与日志口径一致）。 */
+  /** 记一次成功验签所用算法。只在验签通过后调用。 */
+  noteSigAlg(credId, alg) {
+    const k = String(credId || 'unknown');
+    let m = this.sigAlgByCred.get(k);
+    if (!m) { m = { 'ed25519': 0, 'ml-dsa-65': 0 }; this.sigAlgByCred.set(k, m); }
+    if (m[alg] !== undefined) m[alg]++;
+  }
+
   view() {
     const at = this.now();
     return {
@@ -425,6 +440,8 @@ export class TunnelHub {
         inGrace: !t.agent && t.graceUntil > at,
         revoked: !!t.revoked,
       })),
+      sigAlgByCred: [...this.sigAlgByCred.entries()].map(([credId, m]) => ({ credId, ...m })),
+      sigAlgTotals: [...this.sigAlgByCred.values()].reduce((a, m) => ({ 'ed25519': a['ed25519'] + m['ed25519'], 'ml-dsa-65': a['ml-dsa-65'] + m['ml-dsa-65'] }), { 'ed25519': 0, 'ml-dsa-65': 0 }),
       stats: { ...this.stats },
       instanceBytesThisMinute: this.instanceBytes.bytes,
       peerIpsTracked: this.peerIps.size,
