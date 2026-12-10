@@ -692,12 +692,18 @@ export class DhtJieDian {
     // 这里先向网络查一次本站记录，用 query 内部的 acceptRecord 刷新 seqSeen，
     // nextSeq 再取 max(本地, 已见)+1 ⇒ 自愈，且同时覆盖"另一台设备发过更高号"的情形。
     // 查询失败不阻塞发布：退化为本地计数，与修复前行为一致。
+    let netSeq = 0;
     if (args.seq === undefined) {
-      // 必须带上同一批 seeds：重启后路由表为空，不给种子就查不到对端，seq 仍会归零。
-      try { await this.query(args.zhiWen, { seeds: Array.isArray(args.seeds) ? args.seeds : [] }); } catch { /* 查不到就按本地计数发 */ }
+      // 必须带上同一批 seeds：重启后路由表为空，不给种子就查不到对端。
+      // ★query 只挑最优候选、**不调用 acceptRecord**，所以它不会刷新 seqSeen；
+      //   必须显式取回 envelope.s 传给 nextSeq，否则这段是空操作（真机实测仍被拒收）。
+      try {
+        const q = await this.query(args.zhiWen, { seeds: Array.isArray(args.seeds) ? args.seeds : [] });
+        netSeq = Number((q && q.envelope && q.envelope.s) || 0);
+      } catch { /* 查不到就按本地计数发 */ }
     }
-    const seq = args.seq ?? this.nextSeq(key);
-    const env = qianMingJiLuFeng({
+    const seq = args.seq ?? this.nextSeq(key, netSeq);
+    let env = qianMingJiLuFeng({
       zhiWen: this.opts.zhiWen, publicKeyRaw: this.opts.publicKeyRaw, sign: this.opts.sign,
       groupKey, key, record, seq, ts: this.now(),
     });
@@ -717,10 +723,30 @@ export class DhtJieDian {
         await this.call(addr, { t: 'store', key, env }, 'stored');
         storedOn.push(addr);
         this.noteRpcSuccess(c);
-      } catch { this.noteRpcFailure(c); }
+      } catch (e) {
+        // 对端记得更高的 seq（本进程重启过，或记录已 TTL 清掉查不回来）。
+        // 它把已见值告诉我们，就跳到它之上重签重发一次——这才是跨重启自愈的闭环。
+        const peerSeen = Number(e && e.reply && e.reply.seen);
+        if (Number.isFinite(peerSeen) && peerSeen >= env.s) {
+          const bumped = this.nextSeq(key, peerSeen);
+          env = qianMingJiLuFeng({
+            zhiWen: this.opts.zhiWen, publicKeyRaw: this.opts.publicKeyRaw, sign: this.opts.sign,
+            groupKey, key, record, seq: bumped, ts: this.now(),
+          });
+          this.acceptRecord(env, null);
+          try {
+            await this.call(addr, { t: 'store', key, env }, 'stored');
+            storedOn.push(addr);
+            this.noteRpcSuccess(c);
+            continue;
+          } catch { /* 重试仍失败：按失败计，不再无限跳号 */ }
+        }
+        this.noteRpcFailure(c);
+      }
     }
     this.emit('record-received', `本机发布 ${key.slice(0, 12)} seq=${seq}`);
-    return { key, seq, storedOn, envelope: env };
+    // 返回实际发出的 seq：跳号重发后 env.s 才是被对端接受的那个，返回旧值会误导调用方。
+    return { key, seq: env.s, storedOn, envelope: env };
   }
 
   /**
@@ -861,7 +887,7 @@ export class DhtJieDian {
     const seen = this.seqSeen.get(env.k) ?? 0;
     if (env.s <= seen) {
       this.stats.storesRejected += 1;
-      return { accepted: false, reason: `stale-seq（${env.s} <= ${seen}）` };
+      return { accepted: false, reason: `stale-seq（${env.s} <= ${seen}）`, seen };
     }
     const prev = this.store.get(env.k);
     const wasLocal = this.localKeys.has(env.k);
@@ -1000,7 +1026,9 @@ export class DhtJieDian {
           return;
         }
         const accepted = this.acceptRecord(env, peer);
-        if (!accepted.accepted) { this.reply(port, host, rid, 'error', { reason: accepted.reason }); return; }
+        // 带上结构化 seen：对端据此跳号重发。记录 TTL 清掉后 seqSeen 仍在，
+        // 只靠查询取不回高 seq，必须由拒收方告知已见值才能自愈。
+        if (!accepted.accepted) { this.reply(port, host, rid, 'error', { reason: accepted.reason, ...(accepted.seen !== undefined ? { seen: accepted.seen } : {}) }); return; }
         this.emit('stored', `接受 ${env.k.slice(0, 12)} seq=${env.s}`);
         this.reply(port, host, rid, 'stored', { key: env.k });
         return;
@@ -1050,7 +1078,7 @@ export class DhtJieDian {
     if (!p) return;
     clearTimeout(p.timer);
     this.pending.delete(rid);
-    if (reply.t === 'error') { p.reject(new Error(`RPC ${p.replyType} 被拒绝：${JSON.stringify(reply)}`)); return; }
+    if (reply.t === 'error') { const e = new Error(`RPC ${p.replyType} 被拒绝：${JSON.stringify(reply)}`); e.reply = reply; p.reject(e); return; }
     p.resolve(reply);
   }
 
