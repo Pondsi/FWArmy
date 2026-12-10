@@ -183,6 +183,7 @@ FWArmy is a single event-driven process designed to stay responsive under large 
 - Incremental global counters, queue counts, and queue-byte accounting.
 - Cached credential ordering; pagination no longer re-sorts the full credential set on every request.
 - Coalesced DHT publishes per target, preventing registration bursts from creating overlapping RPC storms.
+- **DHT publishing recovers across restarts.** The publish sequence is in-memory, so a restart used to renumber from zero while peers still remembered the higher value and rejected every later publish through the anti-rollback check — permanently, once the record TTL expired and a query could no longer retrieve it. Rejections now carry the peer's seen value; the publisher jumps above it, re-signs and retries once. This matters because the public anchor restarts on a schedule.
 - DHT bootstrap skips the node's own address/port and probes up to four anchors in parallel, avoiding NAT-hairpin stalls.
 - Local DHT service/locator records have a 30-minute TTL plus LRU key/byte caps; offline locator bookkeeping is pruned.
 - DHT contacts learned only from a peer's reply are kept unverified: they are never re-advertised, expire after 10 minutes, and cannot evict a directly observed node from a full bucket. Record timestamp tolerance is derived from the record TTL so a record cannot be stored yet rejected as stale.
