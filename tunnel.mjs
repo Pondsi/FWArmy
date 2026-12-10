@@ -49,7 +49,15 @@ export const TUNNEL_DEFAULTS = {
   peerIpPerMin: 10,           // peer 侧每来源 IP 每分钟连接数
   peerFailBan: 20,            // 连续失败次数 → 封禁
   peerBanMs: 10 * 60_000,     // 封禁时长
+  /* 迁移判据排除的凭据 id：测试凭据故意跑经典/坏签对照，计入会让占比永远 <100%。 */
+  migrationExcludeCreds: [],
 };
+
+/* 迁移判据的日桶保留天数与凭据上限：14 天判据 + 余量，且不让文件无界增长。 */
+const SIG_DAY_KEEP = 40;
+const SIG_CRED_MAX = 512;
+const SIG_FLUSH_MS = 5_000;
+const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 const MINUTE = 60_000;
 
@@ -84,6 +92,8 @@ export function normTunnelCfg(raw) {
     peerIpPerMin: num(t.peerIpPerMin, 1, 10_000, d.peerIpPerMin),
     peerFailBan: num(t.peerFailBan, 3, 100_000, d.peerFailBan),
     peerBanMs: num(t.peerBanMs, 10_000, 24 * 3600_000, d.peerBanMs),
+    migrationExcludeCreds: [...new Set((Array.isArray(t.migrationExcludeCreds) ? t.migrationExcludeCreds : [])
+      .map((x) => String(x || '').trim()).filter((x) => /^[A-Za-z0-9_.:-]{1,128}$/.test(x)))].slice(0, 128),
   };
 }
 
@@ -112,12 +122,110 @@ export class TunnelHub {
     // pqc/1 迁移判据：按**凭据/实例**维度统计算法占比，**不按 IP**——
     // per-IP 是限速维度，混用会让单 IP 多客户端扭曲迁移判据（草案 §6）。
     this.sigAlgByCred = new Map();
+    /* 判据要的是"连续 14 天"，累计计数表达不了连续性，重启还会清零
+     * （公共锚点 autorestart 每 25.2h 一次 ⇒ 内存态永远攒不出 14 天）。
+     * 故按 UTC 日分桶并落盘；load/save 由宿主注入，本模块不碰 fs。 */
+    this.sigDays = new Map();
+    this.sigLoad = o.load || null;
+    this.sigSave = o.save || null;
+    this.sigDirty = false;
+    this.sigFlushTimer = null;
+    this.restoreSigAlg();
     this.gcTimer = setInterval(() => this.gc(), 30_000);
     this.gcTimer.unref();
   }
 
+  restoreSigAlg() {
+    if (!this.sigLoad) return;
+    let st = null;
+    try { st = this.sigLoad(); } catch { return; }
+    if (!st || typeof st !== 'object') return;
+    for (const [credId, m] of Object.entries(st.totals || {})) {
+      if (this.sigAlgByCred.size >= SIG_CRED_MAX) break;
+      this.sigAlgByCred.set(String(credId), {
+        'ed25519': Number(m['ed25519']) || 0, 'ml-dsa-65': Number(m['ml-dsa-65']) || 0,
+      });
+    }
+    for (const [credId, days] of Object.entries(st.days || {})) {
+      if (this.sigDays.size >= SIG_CRED_MAX) break;
+      const dm = new Map();
+      for (const [d, v] of Object.entries(days || {})) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+        dm.set(d, { ed: Number(v.ed) || 0, pq: Number(v.pq) || 0 });
+      }
+      this.sigDays.set(String(credId), dm);
+    }
+    this.pruneSigDays();
+  }
+
+  pruneSigDays() {
+    const cutoff = dayKey(this.now() - SIG_DAY_KEEP * 86_400_000);
+    while (this.sigDays.size > SIG_CRED_MAX) this.sigDays.delete(this.sigDays.keys().next().value);
+    for (const [credId, dm] of this.sigDays) {
+      for (const d of dm.keys()) if (d < cutoff) dm.delete(d);
+      if (!dm.size) this.sigDays.delete(credId);
+    }
+  }
+
+  flushSigAlg() {
+    if (!this.sigSave || !this.sigDirty) return;
+    this.sigDirty = false;
+    const days = {};
+    for (const [credId, dm] of this.sigDays) days[credId] = Object.fromEntries(dm);
+    try {
+      this.sigSave({ v: 1, totals: Object.fromEntries(this.sigAlgByCred), days });
+    } catch { this.sigDirty = true; /* 落盘失败下次再试，不影响转发 */ }
+  }
+
+  scheduleSigFlush() {
+    this.sigDirty = true;
+    if (!this.sigSave || this.sigFlushTimer) return;
+    this.sigFlushTimer = setTimeout(() => { this.sigFlushTimer = null; this.flushSigAlg(); }, SIG_FLUSH_MS);
+    this.sigFlushTimer.unref();
+  }
+
+  /** 迁移判据视图：按凭据分列，只数**已完成的整天**（今天单列，避免半天算一天）。
+   * 一天计入的条件是 pq>0 且 ed===0——零流量的日子不算"100% PQ"，否则闲置凭据白攒天数。 */
+  migrationView() {
+    const excluded = new Set((this.cfg().migrationExcludeCreds || []).map(String));
+    const today = dayKey(this.now());
+    const out = [];
+    for (const [credId, totals] of this.sigAlgByCred) {
+      const dm = this.sigDays.get(credId) || new Map();
+      let streak = 0;
+      for (let i = 1; i <= SIG_DAY_KEEP; i++) {
+        const d = dayKey(this.now() - i * 86_400_000);
+        const v = dm.get(d);
+        if (!v || v.pq <= 0 || v.ed !== 0) break;
+        streak++;
+      }
+      const t = dm.get(today) || { ed: 0, pq: 0 };
+      out.push({
+        credId, excluded: excluded.has(credId), streakDays: streak,
+        today: { ...t }, totals: { ...totals },
+        countsTowardMigration: !excluded.has(credId),
+      });
+    }
+    const counted = out.filter((x) => x.countsTowardMigration);
+    return {
+      dayKeyUtc: today,
+      rule: '每凭据独立计时；一天计入需 pq>0 且 ed25519===0；只数已完成的整天；排除名单内的凭据不计入',
+      targetDays: 14,
+      excludeCreds: [...excluded],
+      byCred: out,
+      eligibleCreds: counted.length,
+      reachedCreds: counted.filter((x) => x.streakDays >= 14).length,
+      // 无可计时凭据时必须是 null 而不是 0：0 会被读成"streak 一直被打断"，
+      // 而真实情况是"没有任何非排除凭据有流量"——判据在空集上起算是无意义的。
+      minStreakDays: counted.length ? Math.min(...counted.map((x) => x.streakDays)) : null,
+      startable: counted.length > 0,
+    };
+  }
+
   stop() {
     if (this.gcTimer) { clearInterval(this.gcTimer); this.gcTimer = null; }
+    if (this.sigFlushTimer) { clearTimeout(this.sigFlushTimer); this.sigFlushTimer = null; }
+    this.flushSigAlg();
     this.closeAll(WS_CLOSE.SERVICE_RESTART, 'service-restart');
   }
 
@@ -417,8 +525,19 @@ export class TunnelHub {
   noteSigAlg(credId, alg) {
     const k = String(credId || 'unknown');
     let m = this.sigAlgByCred.get(k);
-    if (!m) { m = { 'ed25519': 0, 'ml-dsa-65': 0 }; this.sigAlgByCred.set(k, m); }
-    if (m[alg] !== undefined) m[alg]++;
+    if (!m) {
+      if (this.sigAlgByCred.size >= SIG_CRED_MAX) return;
+      m = { 'ed25519': 0, 'ml-dsa-65': 0 }; this.sigAlgByCred.set(k, m);
+    }
+    if (m[alg] === undefined) return;
+    m[alg]++;
+    let dm = this.sigDays.get(k);
+    if (!dm) { dm = new Map(); this.sigDays.set(k, dm); }
+    const d = dayKey(this.now());
+    let b = dm.get(d);
+    if (!b) { b = { ed: 0, pq: 0 }; dm.set(d, b); this.pruneSigDays(); }
+    if (alg === 'ml-dsa-65') b.pq++; else b.ed++;
+    this.scheduleSigFlush();
   }
 
   view() {
@@ -442,6 +561,7 @@ export class TunnelHub {
       })),
       sigAlgByCred: [...this.sigAlgByCred.entries()].map(([credId, m]) => ({ credId, ...m })),
       sigAlgTotals: [...this.sigAlgByCred.values()].reduce((a, m) => ({ 'ed25519': a['ed25519'] + m['ed25519'], 'ml-dsa-65': a['ml-dsa-65'] + m['ml-dsa-65'] }), { 'ed25519': 0, 'ml-dsa-65': 0 }),
+      migration: this.migrationView(),
       stats: { ...this.stats },
       instanceBytesThisMinute: this.instanceBytes.bytes,
       peerIpsTracked: this.peerIps.size,

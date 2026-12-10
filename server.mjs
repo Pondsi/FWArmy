@@ -30,7 +30,8 @@
  *    出网凭据 AES-256-GCM 加密）、stats.json（计数/字节数）、security.json（消息 ID 哈希/黑名单/来源公钥）、
  *    tls/（自签证书与私钥，0600）、secret.key（仅本机加密密钥，0600；可用 FWARMY_MASTER_KEY 替代）、
  *    server.log（运行日志，不含消息/凭据明文）、server.pid、instance.json、first-credential.enc
- *    （首次凭据加密保存，确认后删除；旧版 .txt 明文会在启动时迁移并删除）。
+ *    （首次凭据加密保存，确认后删除；旧版 .txt 明文会在启动时迁移并删除）、
+ *    tunnel-sigalg.json（隧道验签算法计数 + 按 UTC 日分桶，供 ML-DSA 迁移判据跨重启计时；只有凭据 id 与计数）。
  *  · 自签私钥 tls/key.pem 也经 secret.key 加密；用户证书模式的 keyFile 由用户自己保管（文档写明）。
  *  · 统计按本机时区的日/月/年累计；字节口径 = 信封字节（上行入队 + 下行取走），不含 HTTP 头开销。
  *  · TLS 默认自签 + 指纹固定；明文仅在回环或显式 allowPlaintext=true 时接受（否未知来源直接 426）。
@@ -88,7 +89,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.38';
+export const VERSION = '0.8.39';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -6196,11 +6197,15 @@ export async function startServer(options = {}) {
    * 三者都刻意做成"有界且可关"：隧道默认关闭；回拨只探固定路径且必须带挑战；
    * ACME 续期失败绝不中断正在使用的证书。
    * ─────────────────────────────────────────────────────────────────────── */
+  const SIGALG_FILE = path.join(DATA, 'tunnel-sigalg.json');
   const tunnelHub = new TunnelHub({
     cfg: () => cfg.tunnel,
     log,
     newTunnelId: () => makeTunnelId(),
     frozen: () => !cfg.accepting || !!updateFreeze,
+    // 迁移判据要跨重启连续计时：公共锚点每 25.2h 计划重启，内存计数永远攒不出 14 天。
+    load: () => { try { return JSON.parse(fs.readFileSync(SIGALG_FILE, 'utf8')); } catch { return null; } },
+    save: (st) => writeJsonAtomic(SIGALG_FILE, st, 0o600, true),
   });
   /** HTTPS 服务器句柄（在后面创建）；ACME 续期成功后用它热加载新证书，避免重启进程。 */
   let httpsSrvRef = null;
