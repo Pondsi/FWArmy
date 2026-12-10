@@ -88,7 +88,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.36';
+export const VERSION = '0.8.37';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -3928,6 +3928,10 @@ export async function startServer(options = {}) {
     const ttlSec = Math.floor(Number(j.ttlSec) || cfg.tunnel.ttlSecDefault);
     if (!/^[A-Za-z0-9+/=]{20,200}$/.test(agentPub)) return send(res, 400, { ok: false, error: 'bad-agent-pub' });
     if (!shiJianOk(j.ts)) return send(res, 401, { ok: false, error: 'bad-signature' });
+    // 带了 PQ 签名却没带 PQ 公钥 ⇒ 明确拒绝，不静默当成仅经典。
+    // 否则客户端字段名写错（如把 agentPubPq 写成 pubPq）会以为在双签，
+    // 实际走经典栈，连坏 PQ 签都被接受——静默降级比报错危险得多。
+    if (j.sigPq && !j.agentPubPq) return send(res, 400, { ok: false, error: 'pq-pub-required', hint: '隧道 open/renew 的 PQ 公钥字段是 agentPubPq（不是信封用的 pubPq）' });
     const vOpen = verifyTunnelSig({ canonical: `tunnel-open|${agentPub}|${ttlSec}|${j.ts}`, pub: agentPub, sig: j.sig, pubPq: j.agentPubPq, sigPq: j.sigPq });
     if (!vOpen.ok) return send(res, 401, { ok: false, error: vOpen.error });
     tunnelHub.noteSigAlg(c.id, vOpen.alg);
@@ -3948,6 +3952,10 @@ export async function startServer(options = {}) {
     const ttlSec = Math.floor(Number(j.ttlSec) || cfg.tunnel.ttlSecDefault);
     if (!/^[0-9a-f]{32}$/.test(tid)) return send(res, 400, { ok: false, error: 'bad-tid' });
     if (!shiJianOk(j.ts)) return send(res, 401, { ok: false, error: 'bad-signature' });
+    // 带了 PQ 签名却没带 PQ 公钥 ⇒ 明确拒绝，不静默当成仅经典。
+    // 否则客户端字段名写错（如把 agentPubPq 写成 pubPq）会以为在双签，
+    // 实际走经典栈，连坏 PQ 签都被接受——静默降级比报错危险得多。
+    if (j.sigPq && !j.agentPubPq) return send(res, 400, { ok: false, error: 'pq-pub-required', hint: '隧道 renew 的 PQ 公钥字段是 agentPubPq（不是信封用的 pubPq）' });
     const vRen = verifyTunnelSig({ canonical: `tunnel-renew|${tid}|${ttlSec}|${j.ts}`, pub: agentPub, sig: j.sig, pubPq: j.agentPubPq, sigPq: j.sigPq });
     if (!vRen.ok) return send(res, 401, { ok: false, error: vRen.error });
     tunnelHub.noteSigAlg(c.id, vRen.alg);

@@ -317,6 +317,7 @@
   <h2>Web 隧道（帧泵）</h2>
   <p>让<b>没有公网 IP、也没做端口映射</b>的桌面，能被手机浏览器访问。<b>0.8.13 起默认开启</b>；不想让本机替别人转发，可在「Web 隧道」页关闭（关闭后跨重启保留）。</p>
   <ul>
+    <li><b>★pqc/1 字段名</b>：隧道 <code>open</code>/<code>renew</code> 的 PQ 公钥字段是 <code>agentPubPq</code>（<b>不是</b>配对信封用的 <code>pubPq</code>），签名字段 <code>sigPq</code>；<code>agent</code> WS 只需 <code>sigPq</code>（公钥已在 open 登记并绑定 tid）。<b>带 sigPq 却缺 agentPubPq 会返回 <code>400 pq-pub-required</code></b>，不静默回落经典栈——字段名写错会造成「以为在双签、实际走经典、坏 PQ 签也被接受」。</li>
     <li><b>★隧道签名双栈（pqc/1）</b>：除 Ed25519 外可携带 <code>agentPubPq</code>/<code>sigPq</code>（ML-DSA-65，base64url）。三处签名点（开通/续期/agent 接入）共用同一判定：<b>双签且本机支持 ML-DSA 时优先验 PQ，PQ 失败即拒、绝不回退 Ed25519</b>（否则让 PQ 签名失效即可降级到弱算法）；仅当本机不支持 ML-DSA 才回落经典。PQ 公钥与经典公钥<b>并列存储</b>，续期同样绑定 tid。管理面 <code>/api/admin/tunnels</code> 按<b>凭据</b>维度给出 <code>sigAlgByCred</code>/<code>sigAlgTotals</code>（不按 IP，避免单 IP 多客户端扭曲迁移占比），仅验签成功才计数。<b>客户端尚未接入前，实际链路仍是经典栈，不声称后量子。</b></li>
     <li>桌面<b>主动拨出</b>并保持连接，因此桌面侧不需要任何入站端口。FWArmy 只在两条 WebSocket 之间<b>盲转发不透明二进制帧</b>：<b>不解析、不解密、不排队、不缓存、不重传、不落盘</b>；任一侧断开，在途帧即丢弃，可靠性由客户端负责。</li>
     <li>机密性由<b>手机与桌面之间</b>的应用层 Noise 握手提供，<b>FWArmy 不持密钥</b>；篡改帧会被接收方 AEAD 校验拒绝。</li>
