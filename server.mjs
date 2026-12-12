@@ -89,7 +89,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.41';
+export const VERSION = '0.8.42';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -3658,7 +3658,7 @@ export async function startServer(options = {}) {
     for (const v of ren.values()) for (const x of v.queue) n += Buffer.byteLength(x.env, 'utf8');
     return n;
   }
-  function enqueueLocal(to, env, now = Date.now(), addition = null, addMeta = null, msgId = '') {
+  function enqueueLocal(to, env, now = Date.now(), addition = null, addMeta = null, msgId = '', originMeta = null) {
     // 防御性暂停门（入口层已拦）：暂停期间绝不产生新队列条目。
     if (!cfg.accepting) return { ok: false, code: 'not-accepting', body: { ok: false, error: 'not-accepting' }, rejected: 1 };
     const y = ren.get(to);
@@ -3678,7 +3678,10 @@ export async function startServer(options = {}) {
     // msgId 必须随队列条目存下来：附加内容的规范串是 fwarmy-add|v1|msgId|by|sha(addition)，
     // 客户端要独立验签就必须拿到 msgId。信封是发送方的载荷且被起源签名覆盖（sha(envelope)），
     // 中继不能往里塞字段，所以只能由 poll 用同序数组单独下发。
-    queue.push({ id, env, msgId: String(msgId || ''), addition: addition || null, addMeta: addition ? (addMeta || null) : null, exp: now + TTL_MS });
+    // 起源元数据必须随条目存下来并下发：F 中继入站时中继验过起源签名，但**验过不等于收件方还能验**。
+    // 规范串 fwarmy-msg|v1|msgId|origin|to|createdAt|sha(envelope) 的其余输入若不交给客户端，
+    // 客户端就只能信中继——与 0.8.32 缺 msgId 同族的结构性缺口。本机直投无起源签名，故为 null。
+    queue.push({ id, env, msgId: String(msgId || ''), addition: addition || null, addMeta: addition ? (addMeta || null) : null, originMeta: originMeta || null, exp: now + TTL_MS });
     y.queue = queue;
     queuedBytes += envBytes;
     queuedCount++;
@@ -3901,7 +3904,8 @@ export async function startServer(options = {}) {
     const note = noteMessage(msgId, String(j.origin || ''));
     if (!note.ok) return fail(409, note.reason === 'blacklisted' ? 'message-blacklisted' : 'duplicate-message', { reason: note.detail || note.reason, count: note.count });
 
-    const local = enqueueLocal(to, env, Date.now(), jAddition, addMeta, msgId); // 注：用真实时间（与 relay 入口一致；注入时钟只影响 noteMessage 窗口）
+    const local = enqueueLocal(to, env, Date.now(), jAddition, addMeta, msgId,
+      { origin: String(j.origin || ''), originPub: String(j.originPub || ''), originSig: String(j.originSig || ''), to, createdAt }); // 注：用真实时间（与 relay 入口一致；注入时钟只影响 noteMessage 窗口）
     if (local.ok) {
       recordExpand('inbound', source, { requests: 1, bytesIn: bytes, relayed: 1, delivered: 1 }, 'queued', cred.id);
       cred.lastAt = now(); cred.lastResult = 'queued';
@@ -6449,7 +6453,7 @@ export async function startServer(options = {}) {
         const cand = q.slice(0, 50);
         if (!cand.length) {
           v.lastSeen = now;
-          return reply(200, { ok: true, envelopes: [], msgIds: [], additions: [], additionMeta: [] }, {});
+          return reply(200, { ok: true, envelopes: [], msgIds: [], additions: [], additionMeta: [], originMeta: [] }, {});
         }
         // F13：按剩余额度取有界前缀——只剩 1 条额度时也要能取走 1 条，而不是整批 429。
         const yi = [];
@@ -6473,7 +6477,7 @@ export async function startServer(options = {}) {
         // R135g：附加内容与信封同序返回（无附加 = null），WArmy 客户端据此渲染提示消息。
         // ★四数组同序等长：msgIds 是客户端独立验签附加内容的必需输入（规范串含 msgId），
         //   缺它客户端只能丢弃全部提示——对恶意运营者的唯一防线就落空了。
-        return reply(200, { ok: true, envelopes: yi.map((x) => x.env), msgIds: yi.map((x) => x.msgId || ''), additions: yi.map((x) => x.addition || null), additionMeta: yi.map((x) => x.addMeta || null) }, { delivered: yi.length, bytesOut: outBytes });
+        return reply(200, { ok: true, envelopes: yi.map((x) => x.env), msgIds: yi.map((x) => x.msgId || ''), additions: yi.map((x) => x.addition || null), additionMeta: yi.map((x) => x.addMeta || null), originMeta: yi.map((x) => x.originMeta || null) }, { delivered: yi.length, bytesOut: outBytes });
       }
 
       if (req.method === 'POST' && u.pathname === '/api/register') {
