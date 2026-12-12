@@ -51,6 +51,17 @@ export const TUNNEL_DEFAULTS = {
   peerBanMs: 10 * 60_000,     // 封禁时长
   /* 迁移判据排除的凭据 id：测试凭据故意跑经典/坏签对照，计入会让占比永远 <100%。 */
   migrationExcludeCreds: [],
+  /* 判据起算日（UTC YYYY-MM-DD）。判据是"条件满足后第一个完整 UTC 日"，而条件何时
+   * 全满足是跨双方事实，产品无法自行推断；不设它则任何合格整天都计入，会把"条件达成日"
+   * 也算进去（实测多 1 天）。空串=不设下限，保持旧行为。 */
+  migrationStartDayUtc: '',
+  /* 一天计入判据还需「握手用 ML-DSA 的隧道上转发了 ≥N 帧」。
+   * 为什么需要它：noteSigAlg 只接在 open/renew/agent 三处握手签名点，消息转发路径不经过它
+   * ⇒ 一个挂着不发消息的客户端也能攒满 14 天，streak 只证保活不证通道在用。
+   * ★中继是盲转发帧泵，无法知道帧载荷是否受 PQ 保护（那是客户端端到端层）；
+   * 这里能诚实观测的只是「握手用 PQ 的隧道上有帧流量」，是代理指标不是消息级 PQ 证明。
+   * 0 = 关闭该要求（旧行为）。 */
+  migrationMinFramesPerDay: 1,
 };
 
 /* 迁移判据的日桶保留天数与凭据上限：14 天判据 + 余量，且不让文件无界增长。 */
@@ -94,6 +105,10 @@ export function normTunnelCfg(raw) {
     peerBanMs: num(t.peerBanMs, 10_000, 24 * 3600_000, d.peerBanMs),
     migrationExcludeCreds: [...new Set((Array.isArray(t.migrationExcludeCreds) ? t.migrationExcludeCreds : [])
       .map((x) => String(x || '').trim()).filter((x) => /^[A-Za-z0-9_.:-]{1,128}$/.test(x)))].slice(0, 128),
+    migrationStartDayUtc: /^\d{4}-\d{2}-\d{2}$/.test(String(t.migrationStartDayUtc || '').trim())
+      && !Number.isNaN(Date.parse(String(t.migrationStartDayUtc).trim() + 'T00:00:00Z'))
+      ? String(t.migrationStartDayUtc).trim() : '',
+    migrationMinFramesPerDay: num(t.migrationMinFramesPerDay, 0, 1_000_000_000, d.migrationMinFramesPerDay),
   };
 }
 
@@ -151,7 +166,8 @@ export class TunnelHub {
       const dm = new Map();
       for (const [d, v] of Object.entries(days || {})) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
-        dm.set(d, { ed: Number(v.ed) || 0, pq: Number(v.pq) || 0 });
+        dm.set(d, { ed: Number(v.ed) || 0, pq: Number(v.pq) || 0, framesPq: Number(v.framesPq) || 0, framesEd: Number(v.framesEd) || 0,
+          framesPqIn: Number(v.framesPqIn) || 0, framesPqOut: Number(v.framesPqOut) || 0 });
       }
       this.sigDays.set(String(credId), dm);
     }
@@ -187,7 +203,10 @@ export class TunnelHub {
   /** 迁移判据视图：按凭据分列，只数**已完成的整天**（今天单列，避免半天算一天）。
    * 一天计入的条件是 pq>0 且 ed===0——零流量的日子不算"100% PQ"，否则闲置凭据白攒天数。 */
   migrationView() {
-    const excluded = new Set((this.cfg().migrationExcludeCreds || []).map(String));
+    const c = this.cfg();
+    const excluded = new Set((c.migrationExcludeCreds || []).map(String));
+    const startDay = String(c.migrationStartDayUtc || '');
+    const minFrames = Number(c.migrationMinFramesPerDay) || 0;
     const today = dayKey(this.now());
     const out = [];
     for (const [credId, totals] of this.sigAlgByCred) {
@@ -195,23 +214,40 @@ export class TunnelHub {
       let streak = 0;
       for (let i = 1; i <= SIG_DAY_KEEP; i++) {
         const d = dayKey(this.now() - i * 86_400_000);
+        if (startDay && d < startDay) break;
         const v = dm.get(d);
         if (!v || v.pq <= 0 || v.ed !== 0) break;
+        if (minFrames > 0 && (v.framesPq || 0) < minFrames) break;
+        // 双向：只发不收或只收不发都不是可用的消息通道，单靠总数会被"每天一条"刷过。
+        if (minFrames > 0 && !((v.framesPqIn || 0) > 0 && (v.framesPqOut || 0) > 0)) break;
         streak++;
       }
-      const t = dm.get(today) || { ed: 0, pq: 0 };
+      const t = dm.get(today) || {};
       out.push({
         credId, excluded: excluded.has(credId), streakDays: streak,
-        today: { ...t }, totals: { ...totals },
+        today: { ed: t.ed || 0, pq: t.pq || 0, framesPq: t.framesPq || 0, framesEd: t.framesEd || 0,
+          framesPqIn: t.framesPqIn || 0, framesPqOut: t.framesPqOut || 0 },
+        totals: { ...totals },
         countsTowardMigration: !excluded.has(credId),
       });
     }
     const counted = out.filter((x) => x.countsTowardMigration);
     return {
       dayKeyUtc: today,
-      rule: '每凭据独立计时；一天计入需 pq>0 且 ed25519===0；只数已完成的整天；排除名单内的凭据不计入',
+      // 指标改名：它证的是隧道保活+通道在用的连续天数，不是迁移完成。名字对齐目标比调参数更能防误读。
+      metricName: 'tunnel-pq-consecutive-days',
+      metricNameZh: '隧道 PQ 连续天数',
+      notThisMetric: '消息通道迁移完成度 / 第三方采用度 / 全链路后量子——这些需要另立判据，本指标不支撑',
+      rule: '每凭据独立计时；一天计入需 pq>0 且 ed25519===0 且 framesPq>=migrationMinFramesPerDay 且 framesPqIn>0 且 framesPqOut>0（双向）；只数已完成的整天；排除名单内的凭据不计入；早于 migrationStartDayUtc 的日子不计入',
+      // ★读数语义：framesPq 是「握手用 ML-DSA 的隧道上转发的帧数」。中继盲转发不解析帧，
+      // 无法判断帧载荷是否受 PQ 保护 ⇒ 这不是消息级 PQ 证明，streakDays 也不等于"迁移完成"。
+      framesSemantics: 'framesPq/framesEd = 按隧道最近一次成功验签算法归类的转发帧数；中继不解析帧载荷，故非消息级 PQ 证明',
+      // A1：读数语义降级必须落到机器可读视图，双方读的是 JSON 不是文档。
+      streakSemantics: 'streakDays 只表示该凭据连续多少个已完成 UTC 日满足计入条件；不表示第三方采用度，也不等于迁移完成',
       targetDays: 14,
       excludeCreds: [...excluded],
+      startDayUtc: startDay,
+      minFramesPerDay: minFrames,
       byCred: out,
       eligibleCreds: counted.length,
       reachedCreds: counted.filter((x) => x.streakDays >= 14).length,
@@ -243,7 +279,7 @@ export class TunnelHub {
    * 申请（或续期由 /api/tunnel/renew 处理）一条隧道。
    * @returns {{ok:true,tid:string,expiresAt:number}|{ok:false,error:string}}
    */
-  open({ agentPub, ttlSec, credId, agentPubPq }) {
+  open({ agentPub, ttlSec, credId, agentPubPq, sigAlg }) {
     if (!this.enabled()) return { ok: false, error: 'tunnel-disabled' };
     if (this.frozen()) return { ok: false, error: 'not-accepting' };
     if (!agentPub || !/^[\w+/=-]{20,200}$/.test(String(agentPub))) return { ok: false, error: 'bad-agent-pub' };
@@ -260,6 +296,8 @@ export class TunnelHub {
     const at = this.now();
     this.tunnels.set(tid, {
       tid, agentPub: String(agentPub), credId: credId || '',
+      // 该隧道最近一次成功验签所用算法：帧流量按它归类（见 noteFrame 的边界说明）。
+      sigAlg: sigAlg === 'ml-dsa-65' ? 'ml-dsa-65' : 'ed25519',
       // pqc/1：PQ 公钥与经典公钥并列存储，迁移期两把都在，换算法=新增不是替换。
       agentPubPq: agentPubPq ? String(agentPubPq) : '',
       createdAt: at, expiresAt: at + ttl * 1000,
@@ -274,7 +312,7 @@ export class TunnelHub {
   }
 
   /** 续期（单独端点，canonical = tunnel-renew|{tid}|{ttlSec}|{ts}）。 */
-  renew({ tid, ttlSec, agentPub, agentPubPq }) {
+  renew({ tid, ttlSec, agentPub, agentPubPq, sigAlg }) {
     const t = this.tunnels.get(String(tid || ''));
     if (!t) return { ok: false, error: 'unknown-tunnel' };
     if (t.revoked) return { ok: false, error: 'revoked' };
@@ -287,6 +325,8 @@ export class TunnelHub {
     const asked = Number.isFinite(askedRaw) && askedRaw !== 0 ? askedRaw : null;
     const ttl = Math.min(Math.max(asked === null ? cfg.ttlSecDefault : asked, 60), cfg.ttlSecMax);
     t.expiresAt = this.now() + ttl * 1000;
+    // 续期重新验签：算法可能变（PQ→经典或反之），帧归类必须跟着最近一次成功验签走。
+    if (sigAlg === 'ml-dsa-65' || sigAlg === 'ed25519') t.sigAlg = sigAlg;
     return { ok: true, expiresAt: t.expiresAt, ttlSec: ttl, clamped: asked !== null && ttl !== asked, ttlSecMax: cfg.ttlSecMax };
   }
 
@@ -337,6 +377,7 @@ export class TunnelHub {
         if (!this._bandwidthOk(t, data.length)) { this._destroy(t, WS_CLOSE.BANDWIDTH_LIMIT, 'bandwidth-limit'); return; }
         p.sendBinary(data);
         t.framesOut++;
+        this.noteFrame(t, 'out');
       }
       this.stats.framesRelayed++;
       this.stats.bytesRelayed += data.length;
@@ -388,6 +429,7 @@ export class TunnelHub {
       if (!this._bandwidthOk(t, data.length)) { this._destroy(t, WS_CLOSE.BANDWIDTH_LIMIT, 'bandwidth-limit'); return; }
       a.sendBinary(data);
       t.framesIn++;
+      this.noteFrame(t, 'in');
       this.stats.framesRelayed++;
       this.stats.bytesRelayed += data.length;
     };
@@ -415,6 +457,27 @@ export class TunnelHub {
     bumpMinute(t.bytes, at); t.bytes.bytes += n;
     bumpMinute(this.instanceBytes, at); this.instanceBytes.bytes += n;
     if (dir === 'in') t.bytesIn += n; else t.bytesOut += n;
+  }
+
+  /** 记一帧被转发，按该隧道最近一次成功验签的算法归类。
+   * ★边界：中继盲转发不解析帧，**无法判断帧载荷是否受 PQ 保护**。这里统计的是
+   * 「握手用 ML-DSA 的隧道上有帧流量」，是通道在用的代理指标，**不是消息级 PQ 证明**。 */
+  noteFrame(t, dir) {
+    if (!t || !t.credId) return;
+    const k = String(t.credId);
+    if (!this.sigAlgByCred.has(k)) return; // 没有验签记录的凭据不参与判据
+    let dm = this.sigDays.get(k);
+    if (!dm) { dm = new Map(); this.sigDays.set(k, dm); }
+    const d = dayKey(this.now());
+    let b = dm.get(d);
+    if (!b) { b = { ed: 0, pq: 0, framesPq: 0, framesEd: 0, framesPqIn: 0, framesPqOut: 0 }; dm.set(d, b); this.pruneSigDays(); }
+    if (b.framesPqIn === undefined) { b.framesPqIn = 0; b.framesPqOut = 0; }
+    if (t.sigAlg === 'ml-dsa-65') {
+      b.framesPq++;
+      // 双向分别记：只发不收（或只收不发）不是可用的消息通道，单靠总数会被每天一条消息刷过。
+      if (dir === 'in') b.framesPqIn++; else b.framesPqOut++;
+    } else b.framesEd++;
+    this.scheduleSigFlush();
   }
 
   /** 帧转发前的带宽闸门：每隧道 + 实例级都要过。 */
@@ -535,7 +598,7 @@ export class TunnelHub {
     if (!dm) { dm = new Map(); this.sigDays.set(k, dm); }
     const d = dayKey(this.now());
     let b = dm.get(d);
-    if (!b) { b = { ed: 0, pq: 0 }; dm.set(d, b); this.pruneSigDays(); }
+    if (!b) { b = { ed: 0, pq: 0, framesPq: 0, framesEd: 0, framesPqIn: 0, framesPqOut: 0 }; dm.set(d, b); this.pruneSigDays(); }
     if (alg === 'ml-dsa-65') b.pq++; else b.ed++;
     this.scheduleSigFlush();
   }

@@ -89,7 +89,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.39';
+export const VERSION = '0.8.40';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -3968,7 +3968,7 @@ export async function startServer(options = {}) {
     const vOpen = verifyTunnelSig({ canonical: `tunnel-open|${agentPub}|${ttlSec}|${j.ts}`, pub: agentPub, sig: j.sig, pubPq: j.agentPubPq, sigPq: j.sigPq });
     if (!vOpen.ok) return send(res, 401, { ok: false, error: vOpen.error });
     tunnelHub.noteSigAlg(c.id, vOpen.alg);
-    const r = tunnelHub.open({ agentPub, ttlSec, credId: c.id, agentPubPq: String(j.agentPubPq || '') });
+    const r = tunnelHub.open({ agentPub, ttlSec, credId: c.id, agentPubPq: String(j.agentPubPq || ''), sigAlg: vOpen.alg });
     if (!r.ok) return send(res, r.error === 'tunnel-limit' ? 503 : 400, { ok: false, error: r.error });
     // 记账：上游 gate(c) 已挂闸，但若不 record，速率窗口计数永远为 0，
     // 低限额凭据（如 ratePerMin=5）就能无限开通隧道、绕过自己的限额。R348 §6-③ 实测发现。
@@ -3992,7 +3992,7 @@ export async function startServer(options = {}) {
     const vRen = verifyTunnelSig({ canonical: `tunnel-renew|${tid}|${ttlSec}|${j.ts}`, pub: agentPub, sig: j.sig, pubPq: j.agentPubPq, sigPq: j.sigPq });
     if (!vRen.ok) return send(res, 401, { ok: false, error: vRen.error });
     tunnelHub.noteSigAlg(c.id, vRen.alg);
-    const r = tunnelHub.renew({ tid, ttlSec, agentPub, agentPubPq: String(j.agentPubPq || '') });
+    const r = tunnelHub.renew({ tid, ttlSec, agentPub, agentPubPq: String(j.agentPubPq || ''), sigAlg: vRen.alg });
     if (!r.ok) return send(res, r.error === 'unknown-tunnel' ? 404 : 403, { ok: false, error: r.error });
     record(c); // 与 open 同理：不记账则续期可无限刷，绕过凭据限额
     return send(res, 200, { ok: true, expiresAt: r.expiresAt, ttlSec: r.ttlSec, clamped: r.clamped === true, ttlSecMax: r.ttlSecMax });
@@ -6634,6 +6634,8 @@ export async function startServer(options = {}) {
         const vAg = verifyTunnelSig({ canonical: `tunnel-agent|${tid}|${ts}`, pub: t.agentPub, sig, pubPq: t.agentPubPq, sigPq: u.searchParams.get('sigPq') });
         if (!vAg.ok) return deny();
         tunnelHub.noteSigAlg(c.id, vAg.alg);
+        // agent 重连也是一次成功验签：算法可能变，帧归类须跟着最近一次验签走。
+        t.sigAlg = vAg.alg === 'ml-dsa-65' ? 'ml-dsa-65' : 'ed25519';
         if (!writeHandshakeOk(socket, req)) return deny();
         tunnelHub.attachAgent({ tid, socket, agentPub: t.agentPub, req });
         return;
