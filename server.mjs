@@ -89,7 +89,7 @@ const SELF_FILE = (() => {
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
 /** 单文件运行时，数据目录跟随可执行文件；源码运行时跟随本文件。 */
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : HERE;
-export const VERSION = '0.8.40';
+export const VERSION = '0.8.41';
 
 /** R153：内置公用中继凭据——所有 FWArmy 出厂默认携带，明文显示在管理页（点击可查看完整/复制）；其余自创凭据仍只存 sha256 不可回看。 */
 const BUILTIN_CREDENTIALS = [
@@ -320,6 +320,31 @@ export function additionCanonical({ msgId, addition, by }) {
 }
 export function isMessageId(v) {
   return typeof v === 'string' && v.length >= 8 && v.length <= MAX_MSG_ID && /^[A-Za-z0-9_.:-]+$/.test(v);
+}
+
+/* PQ 公钥绑定的入口校验（信封 v2 / R482 规范）。
+ * 与 boxSig 同构：用 did 的 Ed25519 验，did 是经 P1 带外固定的锚，不循环。
+ * ★结构判定先于验签：三字段是一个整体，缺一个就拒，不允许"有哪个验哪个"；
+ * 长度/编码不符也归结构错，不能走到密码学步才失败（否则审计里分不清被截断与被攻击）。
+ * 入口验签是入口卫生，不是安全保证——恶意中继可在 lookup 时撒谎，客户端必须自验。 */
+export const PQ_BIND_SIZES = { kemPub: 1184, dsaPub: 1952, pqBindSig: 64 };
+export function checkPqBinding({ did, kemPub, dsaPub, pqBindSig }, verifyEd) {
+  const has = (v) => v !== undefined && v !== null && v !== '';
+  if (!has(kemPub) && !has(dsaPub) && !has(pqBindSig)) return { ok: true, present: false };
+  if (!(has(kemPub) && has(dsaPub) && has(pqBindSig))) return { ok: false, reason: 'partial' };
+  const k = String(kemPub), d = String(dsaPub), s = String(pqBindSig);
+  // 解码后再编码逐字比对：一次挡住非法字符、padding 与非规范编码（Buffer 解码本身很宽松）。
+  const roundTrip = (str, enc, want) => {
+    try {
+      const b = Buffer.from(str, enc);
+      return b.length === want && b.toString(enc) === str ? b : null;
+    } catch { return null; }
+  };
+  if (!roundTrip(k, 'base64url', PQ_BIND_SIZES.kemPub)) return { ok: false, reason: 'kemPub-malformed' };
+  if (!roundTrip(d, 'base64url', PQ_BIND_SIZES.dsaPub)) return { ok: false, reason: 'dsaPub-malformed' };
+  if (!roundTrip(s, 'base64', PQ_BIND_SIZES.pqBindSig)) return { ok: false, reason: 'pqBindSig-malformed' };
+  if (!verifyEd(`warmy-pqbind|v1|${did}|${k}|${d}`, s)) return { ok: false, reason: 'signature' };
+  return { ok: true, present: true, kemPub: k, dsaPub: d, pqBindSig: s };
 }
 
 /* DHT 出站择节点 + 失败转移。监听多个 UDP 端口是为了可达性冗余，出站若只用第一个，
@@ -3587,6 +3612,22 @@ export async function startServer(options = {}) {
   // 在线表硬上限。只靠 ratePerMin 上限是**间接**界（攻击者用互不相同的收件人注册即可撑大），
   // 所以这里给一个真正的硬上限：到上限时淘汰最久未见的一条（连带队列记账），新注册仍受理。
   const REN_MAX = Math.max(10, Number(process.env.FWARMY_REN_MAX) || 100_000);
+  // PQ 绑定载荷独立上限：约 4.3 KB/条，2 万条约 86 MB（公共锚点空闲内存约 1.4 GiB）。
+  const PQ_REN_MAX = Math.max(1, Number(process.env.FWARMY_PQ_REN_MAX) || 20_000);
+  let pqPayloadEvicted = 0;
+  /* 信封版本**自报**计数：中继没有密钥、不验证信封密码学内容，v 是客户端自称的。
+   * 只计数，绝不参与路由/投递判定；解析失败归 unparsed。老客户端不知道 v2 字段不会误报，
+   * 故"零 v1"不会被掩盖；谎报 v2 只会让停用提前，而停用还有双方确认+主人放行两道人工闸。 */
+  const envVersionClaimed = { v1: 0, v2: 0, unparsed: 0 };
+  function noteEnvVersion(env) {
+    try {
+      const o = JSON.parse(env);
+      const v = o && typeof o === 'object' ? Number(o.v) : NaN;
+      if (v === 1) envVersionClaimed.v1++;
+      else if (v === 2) envVersionClaimed.v2++;
+      else envVersionClaimed.unparsed++;
+    } catch { envVersionClaimed.unparsed++; }
+  }
   let presenceEvicted = 0;
   const zaiXianTtl = () => Math.max(100, Number(cfg.presenceTtlMs) || 60_000);
   const shiJianOk = (ts) => { const n = Number(ts || 0); return !!n && Math.abs(Date.now() - n) <= 5 * 60_000; };
@@ -4227,6 +4268,16 @@ export async function startServer(options = {}) {
       // 此前这个计数只增不读，运维无从发现日志已经悄悄停了。
       logging: { dropped: logDropped, streamOpen: !!logStream },
       presence: { entries: ren.size, max: REN_MAX, evicted: presenceEvicted },
+      // PQ 绑定载荷独立上限：约 4.3 KB/条，不能复用 REN_MAX（放大约 30 倍）。
+      pqBinding: {
+        carrying: [...ren.values()].filter((v) => v.kemPub).length,
+        max: PQ_REN_MAX, evicted: pqPayloadEvicted,
+      },
+      // ★客户端自报，中继未验证信封密码学内容——不得表述为"中继实测的 v2 占比"。
+      envVersionClaimed: {
+        ...envVersionClaimed,
+        semantics: '客户端自报的信封 v 字段计数；中继不解析验证信封密码学内容，只读 v 用于统计，不参与路由或投递判定',
+      },
       update: updateSummary(),
     };
   }
@@ -6378,7 +6429,10 @@ export async function startServer(options = {}) {
       if (req.method === 'GET' && u.pathname === '/api/lookup') {
         const v = ren.get(String(u.searchParams.get('did') || ''));
         // boxSig 原样回传，**绝不重签**——重签就成了中继自证，回到攻击原点。
-        return reply(200, { ok: true, online: !!(v && Date.now() - v.lastSeen < zaiXianTtl()), boxPub: v ? v.boxPub : '', boxSig: v ? (v.boxSig || '') : '', lastSeen: v ? v.lastSeen : 0 });
+        // PQ 三字段同样原样回传、缺失空串、绝不重签（与 boxSig 逐字同构）。
+        return reply(200, { ok: true, online: !!(v && Date.now() - v.lastSeen < zaiXianTtl()), boxPub: v ? v.boxPub : '', boxSig: v ? (v.boxSig || '') : '',
+          kemPub: v ? (v.kemPub || '') : '', dsaPub: v ? (v.dsaPub || '') : '', pqBindSig: v ? (v.pqBindSig || '') : '',
+          lastSeen: v ? v.lastSeen : 0 });
       }
 
       if (req.method === 'GET' && u.pathname === '/api/poll') {
@@ -6438,6 +6492,11 @@ export async function startServer(options = {}) {
             return fail(400, 'bad-box-sig');
           }
         }
+        const pq = checkPqBinding({ did, kemPub: j.kemPub, dsaPub: j.dsaPub, pqBindSig: j.pqBindSig },
+          (msg, sig) => yanQianMing(did, msg, sig));
+        // 专用错误码：让客户端能区分"老中继不支持"（200 + lookup 空）与"新中继拒绝了坏签"。
+        // 若两者都回退，签错会静默降级成经典绑定——与隧道层"带一半静默回落"同族。
+        if (!pq.ok) return fail(400, 'bad-pq-bind-sig', { reason: pq.reason });
         const jiu = ren.get(did);
         if (!jiu && ren.size >= REN_MAX) {
           let oldest = null, oldestSeen = Infinity;
@@ -6450,7 +6509,27 @@ export async function startServer(options = {}) {
             if (presenceEvicted % 100 === 1) log('WARN', '在线表达到硬上限 ' + REN_MAX + '，已淘汰最久未见的来源（累计 ' + presenceEvicted + ' 条）');
           }
         }
-        ren.set(did, { boxPub, boxSig, lastSeen: Date.now(), queue: jiu ? jiu.queue : [] });
+        // PQ 载荷约 4.3 KB/条（boxSig ≤128 字符），放大约 30 倍 ⇒ 不能复用 REN_MAX。
+        // 超限只淘汰最久未见者的 PQ 载荷，保留其注册与队列（踢掉注册会打断在线客户端）；
+        // 活跃客户端下次 register 会重新带上，故不会长期失去绑定。
+        if (pq.present && !(jiu && jiu.kemPub)) {
+          let carrying = 0;
+          for (const v of ren.values()) if (v.kemPub) carrying++;
+          while (carrying >= PQ_REN_MAX) {
+            let oldest = null, oldestSeen = Infinity;
+            for (const [k, v] of ren) { if (v.kemPub && k !== did && (v.lastSeen || 0) < oldestSeen) { oldestSeen = v.lastSeen || 0; oldest = k; } }
+            if (oldest === null) break;
+            const ev = ren.get(oldest);
+            ev.kemPub = ''; ev.dsaPub = ''; ev.pqBindSig = '';
+            pqPayloadEvicted++;
+            carrying--;
+            if (pqPayloadEvicted % 100 === 1) log('WARN', `PQ 绑定载荷达到上限 ${PQ_REN_MAX}，已淘汰最久未见者的 PQ 字段（累计 ${pqPayloadEvicted} 条，注册本身保留）`);
+          }
+        }
+        ren.set(did, {
+          boxPub, boxSig, lastSeen: Date.now(), queue: jiu ? jiu.queue : [],
+          kemPub: pq.present ? pq.kemPub : '', dsaPub: pq.present ? pq.dsaPub : '', pqBindSig: pq.present ? pq.pqBindSig : '',
+        });
         // DHT 发现：注册即把「该客户端当前所在中继站 = 本站」签入 DHT（异步，失败只记日志）。
         if (cfg.dht.enabled && dhtOutNodes().length) void dhtPublishLocator(did);
         // 回执带上本站身份：客户端可在**凭据认证通道内** TOFU 固定中继身份（WArmy R416 §3）。
@@ -6475,6 +6554,7 @@ export async function startServer(options = {}) {
         if (bytes > cfg.maxEnvelope) return fail(400, 'bad-envelope', { maxEnvelope: cfg.maxEnvelope, got: bytes, oversized: true });
         // R135g：客户端方向不允许携带附加内容/密封字段（异常即弃，防注入）
         if (j.addition !== undefined || j.additionLocked !== undefined) return fail(400, 'addition-not-allowed');
+        noteEnvVersion(env);
         // 消息身份必须由客户端显式给出：不带 msgId（缺失/空串）视为不合规消息，直接丢弃，不做信封哈希兜底。
         const msgId = String(j.msgId || '');
         if (!isMessageId(msgId)) return fail(400, 'bad-msg-id');

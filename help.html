@@ -223,6 +223,13 @@
     <li>每行下方显示<b>「引导地址」</b> = 同一 host × UDP 端口（443/62666）——别人引导本机入网用（引导 ≠ 投递）。</li>
     <li>投递仍需互信凭据（发现 ≠ 授权）：别人发现本站后，须持有本站的接入凭据（F中继页生成）才能投递。</li>
   </ul>
+  <h3>PQ 公钥绑定与信封版本计数</h3>
+  <ul>
+    <li><b>★PQ 公钥绑定走与 <code>boxSig</code> 完全同构的路径</b>（本版新增）：<code>POST /api/register</code> 接受 <code>kemPub</code>（base64url，解码后 1184B）、<code>dsaPub</code>（1952B）、<code>pqBindSig</code>（<b>did 私钥的 Ed25519 签名</b>，标准 base64 64B，规范串 <code>warmy-pqbind|v1|did|kemPub|dsaPub</code>）。中继<b>入口验一次</b>、原样存储，<code>GET /api/lookup</code> <b>逐字节原样回传、绝不重签</b>，缺失回空串。<b>入口验签是入口卫生，不是安全保证</b>——恶意中继可在 lookup 时撒谎，<b>客户端必须自验</b>。</li>
+    <li><b>结构判定先于验签</b>：三字段是<b>一个整体</b>，任何非空真子集一律拒；长度与编码精确校验（解码后回编码逐字比对），避免「报文被截断」被报成密码学失败。拒绝一律 <b>400 <code>bad-pq-bind-sig</code></b>（<b>专用码</b>），诊断里带原因与字段名。<b>为什么要专用码</b>：客户端要能区分「老中继不支持」（<b>200</b>，随后 lookup 三字段为空）与「新中继拒绝了我的签名」（<b>400</b>）；若两者都触发回退，签错会让用户<b>静默失去 PQ 绑定</b>——与隧道层「带一半静默回落」同族。</li>
+    <li><b>PQ 载荷独立上限</b>：约 <b>4.3 KB/条</b>（<code>boxSig</code> ≤128 字符，放大约 30 倍），故<b>不复用</b>在线表上限。<code>FWARMY_PQ_REN_MAX</code> 默认 <b>20000</b>（约 86 MB）。超限只按最久未见<b>淘汰 PQ 载荷</b>，<b>保留注册与队列</b>（踢掉注册会打断在线客户端；活跃客户端下次 register 会重新带上）。管理面 <code>/api/admin/stats</code> 的 <code>pqBinding</code> 暴露 <code>carrying/max/evicted</code>。</li>
+    <li><b>★信封版本计数是客户端自报，不是中继实测</b>：中继<b>从不为路由解析信封</b>，也没有密钥验证其密码学内容。<code>stats.envVersionClaimed {v1,v2,unparsed}</code> 只读客户端自称的 <code>v</code> 用于统计，<b>绝不影响投递</b>，视图 <code>semantics</code> 如实标注。<b>不得表述为「中继实测的 v2 占比」</b>。老客户端不知道 v2 字段不会误报 ⇒「零 v1」不被掩盖；谎报 v2 只会让 v1 停用<b>提前</b>，而停用仍需<b>双方确认 + 主人放行</b>两道人工闸。</li>
+  </ul>
   <h3>地址解析与 IPv6</h3>
   <ul>
     <li><b>★出站会在多个 UDP 监听端口之间故障转移</b>（本版修复）：监听 443/62666 本是为了可达性冗余，但此前<b>所有出站 RPC 只走第一个节点</b>。若中间设备把发往该<b>源端口</b>的回包丢弃，整个 DHT 客户端就会全静默（<code>rpcSent == rpcTimeout</code>），而另一个完好的 socket 从不被使用。现在出站按「已证实可达」择节点，失败即换下一个，并记住成功的那个。<b>真机实测</b>：同一台设备源端口 443 收不到任何回包，62666 与临时端口都正常，且防火墙上<b>没有</b>对应拦截规则 ⇒ 丢失发生在设备之外。排查「contacts 为 0 / 发布无回执」时，<b>TCP 通不代表 UDP 通，某个端口通也不代表另一个端口通</b>。</li>
