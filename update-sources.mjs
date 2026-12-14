@@ -1,5 +1,5 @@
-// 更新源归一化与裁决（纯函数，Node SEA 自动打包）：GitHub + Gitee 双源，只选最高有效稳定版。
-// 单源失败由调用方降级；同版本不同产物哈希/大小 => 冲突失败关闭，绝不静默选一个。
+
+
 
 export function parseSemver(raw) {
   const s = String(raw || '').trim().replace(/^v/i, '');
@@ -74,9 +74,9 @@ export function chooseUpdate(candidates) {
   const same = ok.filter((c) => compareVersion(c.release.version, top.release.version) === 0);
   for (const c of same.slice(1)) {
     const a = top.release.asset, b = c.release.asset;
-    // 「信息缺失」不等于「两边不一致」：网页回退路径拿不到资产大小（size=0）、
-    // 也可能拿不到哈希。只有双方都已知且确实不同才判冲突，否则会把可用的备用源误杀，
-    // 反而让"同版双源回退"这个能力形同虚设。
+    
+    
+    
     const sizeConflict = a.size > 0 && b.size > 0 && a.size !== b.size;
     const hashConflict = !!a.sha256 && !!b.sha256 && a.sha256 !== b.sha256;
     if (a.name !== b.name || sizeConflict || hashConflict) {

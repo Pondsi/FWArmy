@@ -1,17 +1,17 @@
-/**
- * FWArmy 控制台（源运行 `node ctl.mjs ...`，单文件 `FWArmy.exe ...` 同一套命令）。
- *
- *   start [--open] [--port=8787] [--host=0.0.0.0] [--data=目录]
- *   stop [--force] | status | open | table | console [--watch] [--show-token]
- *   cred-new <名称> [--rate=] [--bytes-rate=] [--daily=] [--monthly=] [--yearly=]  （用量单位 MB）
- *   cred-list | cred-update <id|哈希前缀> [--name=] [--rate=] [--daily=] [--disable|--enable]
- *   cred-disable <id> | cred-enable <id> | cred-revoke <id> | cred-delete <id> --yes
- *   cred-default [--show] | stats | ip | switch | version
- *
- * 说明：start 以**分离进程**跑 server.mjs（单文件时跑自己），PID 写 data/server.pid；
- * stop 先用 /api/health 确认端口上真的是 FWArmy，再杀这个 PID。管理面本机打开即用，无需管理密钥。
- * 日志不含消息明文/凭据明文；`cred-default` 是唯一会打印首次凭据明文的命令（需显式调用）。
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { startServer, parseArgs, displayWidth, padCell, renderTable, VERSION, PRODUCT } from './server.mjs';
 
-/** 源码是 ESM、SEA 里是 CJS；import.meta.url 在 CJS 下为空，createRequire 改用 __filename/argv 兜底。 */
+
 const REQ_BASE = (() => {
   if (typeof __filename !== 'undefined' && __filename) return __filename;
   if (process.argv[1]) return path.resolve(process.argv[1]);
@@ -29,7 +29,7 @@ const REQ_BASE = (() => {
 })();
 const require = createRequire(REQ_BASE);
 let SEA = null;
-try { SEA = require('node:sea'); } catch { /* 源运行 */ }
+try { SEA = require('node:sea'); } catch {  }
 const IS_SEA = !!(SEA && typeof SEA.isSea === 'function' && SEA.isSea());
 const SELF_FILE = (() => { try { return fileURLToPath(import.meta.url); } catch { return ''; } })();
 const HERE = SELF_FILE ? path.dirname(SELF_FILE) : (IS_SEA ? path.dirname(process.execPath) : process.cwd());
@@ -69,7 +69,7 @@ function resolveBase(argv) {
   }
   return { port: 8787, base: 'https://127.0.0.1:8787' };
 }
-/** 本机回环 HTTPS 用自签证书：只在本机管理面跳过链校验（业务面仍走指纹固定）。 */
+
 function requestOnce(base, p, body, timeout = 4000) {
   return new Promise((resolve, reject) => {
     const u = new URL(base + p);
@@ -85,7 +85,7 @@ function requestOnce(base, p, body, timeout = 4000) {
       res.on('data', (d) => bu.push(d));
       res.on('end', () => {
         let j = null;
-        try { j = JSON.parse(Buffer.concat(bu).toString('utf8')); } catch { /* noop */ }
+        try { j = JSON.parse(Buffer.concat(bu).toString('utf8')); } catch {  }
         if (!j) return reject(new Error(`HTTP ${res.statusCode}（不是 JSON）`));
         resolve(j);
       });
@@ -99,7 +99,7 @@ function requestOnce(base, p, body, timeout = 4000) {
 async function request(base, p, body) {
   try { return await requestOnce(base, p, body); }
   catch (e) {
-    // 旧实例是纯 HTTP（或 TLS 关闭）：回退一次；连接失败时请求体尚未被处理，不会重复写。
+    
     if (/^https:/.test(base)) return await requestOnce(base.replace(/^https:/, 'http:'), p, body);
     throw e;
   }
@@ -123,7 +123,7 @@ async function health(port, timeout = 1200) {
     try {
       const j = await requestOnce(`${scheme}://127.0.0.1:${port}`, '/api/health', undefined, timeout);
       if (j && j.ok) return j;
-    } catch { /* 换下一种 */ }
+    } catch {  }
   }
   return null;
 }
@@ -187,8 +187,8 @@ function cmdStart(argv) {
     let exited = null;
     child.once('exit', (code) => { exited = code; });
     child.unref();
-    try { fs.writeFileSync(path.join(dir, 'server.pid'), String(child.pid), { encoding: 'utf8', mode: 0o600 }); } catch { /* 服务自己也会写 */ }
-    /** 端口被占用时服务会自动 +1；等 instance.json 出现或健康检查通过，别死等用户给的端口。 */
+    try { fs.writeFileSync(path.join(dir, 'server.pid'), String(child.pid), { encoding: 'utf8', mode: 0o600 }); } catch {  }
+    
     let actualPort = 0;
     const end = Date.now() + 12000;
     while (Date.now() < end && !actualPort) {
@@ -220,14 +220,14 @@ function cmdStart(argv) {
   })();
 }
 
-/** 探测 PID 是否存活：signal 0 只做存在性检查；EPERM 视为存活（进程在、只是无权限）。 */
+
 function pidAlive(pid) {
   pid = Number(pid) || 0;
   if (!pid) return false;
   try { process.kill(pid, 0); return true; }
   catch (e) { return !!(e && e.code === 'EPERM'); }
 }
-/** 等进程退出：ms 内变死返回 true。 */
+
 async function waitDead(pid, ms) {
   const end = Date.now() + Math.max(0, Number(ms) || 0);
   for (;;) {
@@ -236,7 +236,7 @@ async function waitDead(pid, ms) {
     await new Promise((r) => setTimeout(r, 120));
   }
 }
-/** 发终止信号：POSIX 用 SIGTERM/SIGKILL；Windows 用 taskkill /T（软关）与 /T /F（强杀整棵树）。返回命令是否被接受。 */
+
 function signalPid(pid, hard) {
   pid = Number(pid) || 0;
   if (!pid) return false;
@@ -251,14 +251,14 @@ function signalPid(pid, hard) {
     return true;
   } catch { return false; }
 }
-/** 两阶段终止：先温和（SIGTERM / taskkill /T）等若干秒，仍活着再强杀（SIGKILL / taskkill /F）。返回是否确认已死。 */
+
 async function stopPid(pid) {
   const soft = signalPid(pid, false);
   if (await waitDead(pid, soft ? 5000 : 800)) return true;
   signalPid(pid, true);
   return await waitDead(pid, 3000);
 }
-/** 进程创建时刻（UTC 毫秒）；取不到返回 0。 */
+
 function procStartMs(pid) {
   try {
     pid = Number(pid) || 0;
@@ -274,7 +274,7 @@ function procStartMs(pid) {
     return Number.isFinite(t) ? t : 0;
   } catch { return 0; }
 }
-/** 核对 instance.json 的启动时间与当前 PID 是否同一进程（防 PID 复用误杀）；核对不了返回 'unknown'。 */
+
 function startMatches(pid, startedAt) {
   const want = Date.parse(String(startedAt || ''));
   const got = procStartMs(pid);
@@ -295,10 +295,10 @@ function cmdStop(argv) {
       return 0;
     }
     const rmIdent = () => {
-      try { fs.rmSync(path.join(dir, 'server.pid'), { force: true }); } catch { /* noop */ }
-      try { fs.rmSync(path.join(dir, 'instance.json'), { force: true }); } catch { /* noop */ }
+      try { fs.rmSync(path.join(dir, 'server.pid'), { force: true }); } catch {  }
+      try { fs.rmSync(path.join(dir, 'instance.json'), { force: true }); } catch {  }
     };
-    /** 端口无响应 ≠ 进程已退出：有 PID 先核对进程身份（是否还活着）。 */
+    
     let alive = pidAlive(pid);
     if (!shiWoMen && !has(argv, 'force')) {
       console.log(`拒绝停止：PID ${pid} 对应的端口 ${port} 没有回应 FWArmy 健康检查（可能是失效 PID 或被复用）。`);
@@ -306,16 +306,16 @@ function cmdStop(argv) {
       console.log('确认这是挂死的旧服务、仍要强杀时：FWArmy stop --force');
       return 1;
     }
-    /** 先走管理面 /api/admin/shutdown：三平台都能正常落盘并 exit(0)；Windows 的 SIGTERM 是强杀，不落盘。 */
+    
     if (shiWoMen) {
-      try { await request(localBase(port, h), '/api/admin/shutdown', {}, 2500); } catch { /* 回退到信号 */ }
+      try { await request(localBase(port, h), '/api/admin/shutdown', {}, 2500); } catch {  }
       for (let i = 0; i < 50; i++) {
         if (!(await health(port, 300))) break;
         await new Promise((r) => setTimeout(r, 150));
       }
     }
     if (pid) {
-      /** 优雅停后进程可能还在收尾（exit(0) 有 50ms~2s 延迟）；挂死进程等多久都不会自己退。 */
+      
       if (alive && shiWoMen) alive = !(await waitDead(pid, 3000));
       if (alive) {
         if (!has(argv, 'force')) {
@@ -324,7 +324,7 @@ function cmdStop(argv) {
           console.log('下一步：确认后执行 FWArmy stop --force 强杀；或查看 data/server.log 了解状态。');
           return 1;
         }
-        /** PID 复用保护：启动时间对不上就不是记录里的那个服务，不能杀。 */
+        
         if (inst && Number(inst.pid) === pid && inst.startedAt && startMatches(pid, inst.startedAt) === 'mismatch') {
           console.log(`拒绝强杀：PID ${pid} 的启动时间与 instance.json 记录（startedAt=${inst.startedAt}）不符，PID 已被其它进程复用。`);
           console.log('原 FWArmy 进程应已退出；识别文件（data/server.pid、data/instance.json）未删除。');
@@ -342,7 +342,7 @@ function cmdStop(argv) {
       console.log(`已停止 pid=${pid}`);
       return 0;
     }
-    /** 没有 PID：只有健康检查能判断（进到这里说明优雅停后端口仍有响应）。 */
+    
     if (!(await health(port, 300))) {
       rmIdent();
       console.log('已停止 pid=?');
@@ -432,7 +432,7 @@ async function cmdConsole(argv) {
   const watch = has(argv, 'watch');
   const once = async () => {
     const S = await api(argv, '/api/admin/stats');
-    // 旧版 cmd.exe 不认 ANSI 清屏；Windows Terminal / Unix 终端才清，避免满屏 ←[2J
+    
     const canClear = process.stdout.isTTY && (process.platform !== 'win32' || process.env.WT_SESSION || process.env.TERM_PROGRAM);
     if (watch && canClear) process.stdout.write('\x1b[2J\x1b[H');
     console.log(tableText(S));
@@ -473,8 +473,8 @@ function limitBody(argv) {
 }
 
 async function resolveCred(argv, key) {
-  // 服务端默认每页 200、上限 5000；此前不带 limit ⇒ 超过 200 条凭据时
-  // cred-update/disable/enable/revoke/delete 全部误报「找不到凭据」。这里翻页直到命中。
+  
+  
   let offset = 0;
   for (;;) {
     const j = await api(argv, `/api/admin/credentials?limit=5000&offset=${offset}`);
@@ -644,7 +644,7 @@ export async function runCli(argv) {
   }
 }
 
-/** 供单文件入口判断：没有参数时启动服务，不当作 CLI。 */
+
 export async function runServerFromCli(argv = []) {
   const r = await startServer({ argv });
   return r;

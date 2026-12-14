@@ -1,0 +1,27 @@
+name: Bug report
+description: Something in FWArmy is broken
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Steps to reproduce, expected vs actual
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: FWArmy version
+      description: As shown on the admin page or by --version
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS, how it is run (binary or node), reverse proxy if any (no secrets)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: From server.log or the admin page; remove credentials, private addresses and message contents

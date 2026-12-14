@@ -1,26 +1,26 @@
-/**
- * probe —— 入站可达性回拨（第三方实测）。
- *
- * 解决两个真实问题：
- *  1. **FWArmy 自身缺陷**：原来判断"我宣告的对外地址是否有效"用的是 `probeOwnAddress`，
- *     即**自己连自己**（NAT hairpin 自测）。很多家用路由器不支持 hairpinning，
- *     于是"端口映射正确、外网完全可达"也会被判为无效，进而回退到兜底地址。
- *     有了本模块，可以请一台**已互信的 peer 从公网侧实测**，把"自证"变成"他证"。
- *  2. **WArmy 侧 `inboundVerified` 恒 false**：需要一台真的在公网的第三方发起连接才能验证。
- *
- * 安全边界（六条硬性要求，缺一条都不能上线）：
- *  ① 只探固定路径 `/api/expand/identify`，**不接受 path/method/body 参数**——没有可被利用的路径注入面；
- *  ② 发起方必须提交 `expectIdentityPub`，被探方回显必须匹配才算"可达且是本实例"；
- *  ③ 只允许 TCP；端口范围白名单；**先解析 DNS 再逐地址校验**，并**直接连解析出的 IP**（防 DNS rebinding）；
- *     拒绝回环/私网/链路本地/云元数据/组播/未指定地址；
- *  ④ 每凭据 + 每来源 IP 限速，全局并发上限，硬超时（默认 5s，上限 5s）；
- *  ⑤ **如实分类**返回原因，绝不合并成布尔值、绝不猜测、绝不伪造成功；
- *  ⑥ 审计只记 host:port 与结果原因，**不记凭据明文、不记响应体内容**。
- *
- * 诚实标注：任何第三方回拨服务在本质上都是**有限的"端口/协议开放预言机"**——
- * `timeout` / `connection-refused` / `tls-handshake-failed` / `identity-mismatch` 的差异本身即泄露信息。
- * 这一点**无法用挑战机制消除**，只能靠 ④ 的凭据 + 限速 + 并发上限 + 审计来对冲。
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 import net from 'node:net';
 import dns from 'node:dns';
 import http from 'node:http';
@@ -40,12 +40,12 @@ export const PROBE_REASONS = [
 
 export const PROBE_DEFAULTS = {
   enabled: true,
-  minPort: 1024,          // 拒绝 1–1023：知名端口是扫描价值最高的目标
+  minPort: 1024,          
   maxPort: 65535,
   perCredPerMin: 10,
   perIpPerMin: 20,
   maxConcurrent: 8,
-  failBan: 50,            // 单 IP 连续被策略拒绝这么多次 → 封禁
+  failBan: 50,            
   banMs: 10 * 60_000,
 };
 
@@ -65,16 +65,16 @@ export function normProbeCfg(raw) {
   };
 }
 
-/** 归一化 IP 文本（去掉 IPv4-mapped IPv6 前缀）。 */
+
 export function normIp(ip) {
   const s = String(ip || '').trim().replace(/^\[|\]$/g, '');
   return s.startsWith('::ffff:') ? s.slice(7) : s;
 }
 
-/**
- * 判断一个**已解析的 IP** 是否属于禁止探测的范围。
- * 返回 '' 表示允许，否则返回拒绝原因（便于如实上报）。
- */
+
+
+
+
 export function disallowedIpReason(ip) {
   const s = normIp(ip);
   if (!s) return 'empty-address';
@@ -87,11 +87,11 @@ export function disallowedIpReason(ip) {
     if (p[0] === 10) return 'private';
     if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return 'private';
     if (p[0] === 192 && p[1] === 168) return 'private';
-    if (p[0] === 169 && p[1] === 254) return 'link-local-or-metadata'; // 含 169.254.169.254 云元数据
+    if (p[0] === 169 && p[1] === 254) return 'link-local-or-metadata'; 
     if (p[0] === 0) return 'unspecified';
     if (p[0] >= 224 && p[0] <= 239) return 'multicast';
     if (p[0] >= 240) return 'reserved';
-    if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return 'cgnat'; // 100.64.0.0/10 运营商级 NAT
+    if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return 'cgnat'; 
     return '';
   }
   const l = s.toLowerCase();
@@ -103,7 +103,7 @@ export function disallowedIpReason(ip) {
   return '';
 }
 
-/** 主机名本身的字面拒绝（在 DNS 解析之前先挡一道）。 */
+
 export function disallowedHostReason(host) {
   const h = String(host || '').trim().toLowerCase();
   if (!h) return 'empty-host';
@@ -123,12 +123,12 @@ function lookupAll(host) {
   });
 }
 
-/**
- * 执行一次回拨探测。**核心函数**，也被 FWArmy 自己用来做"他证"式对外地址校验。
- *
- * @param {object} o { host, port, expectIdentityPub, nonce, timeoutMs, fetchLike?, agent? }
- * @returns {Promise<object>} { ok, reachable, reason, ms, identityPub?, instanceId?, version?, tlsFingerprint?, matched?, sig? }
- */
+
+
+
+
+
+
 export async function probeIdentify(o = {}) {
   const t0 = Date.now();
   const host = String(o.host || '').trim();
@@ -139,16 +139,16 @@ export async function probeIdentify(o = {}) {
   const fail = (reason, extra = {}) => ({ ok: true, reachable: false, reason, ms: Date.now() - t0, ...extra });
 
   const hostReason = disallowedHostReason(host);
-  // 测试钩子（与本项目既有 FWARMY_* 钩子同风格）：仅用于门禁在本机端到端验证真实探测链路，
-  // 生产路径不会设置它。放开的只有"本机/私网地址"这一条，端口范围、DNS 重绑定防护、
-  // 挑战比对、限速与并发上限全部照常生效。
+  
+  
+  
   const allowLocal = o.allowLocal === true;
   if (hostReason && !(allowLocal && /^(loopback|private|link-local-or-metadata|cgnat|local-name|unspecified|loopback-or-unspecified|unique-local)$/.test(hostReason))) {
     return fail('blocked-by-policy', { policy: hostReason });
   }
   if (!Number.isInteger(port) || port < 1 || port > 65535) return fail('bad-request', { policy: 'bad-port' });
 
-  // 先解析，逐地址校验，然后**直接连解析出的 IP**（防 DNS rebinding：校验的地址就是连接的地址）
+  
   let ips = net.isIP(host) ? [host] : await lookupAll(host);
   if (!ips.length) return fail('dns-failed');
   for (const ip of ips) {
@@ -157,8 +157,8 @@ export async function probeIdentify(o = {}) {
       return fail('blocked-by-policy', { policy: r });
     }
   }
-  // R155 口径：IPv4 优先、逐候选回退。旧写法只取**一个**地址且 IPv6 优先，与 dht.mjs 的
-  // resolveHosts 及 FWArmy 自身双栈口径相反 ⇒ 双栈主机 IPv6 断掉时探测恒报不可达。
+  
+  
   const candidates = [...ips.filter((x) => net.isIP(x) === 4), ...ips.filter((x) => net.isIP(x) === 6)];
 
   const path = nonce ? `${PROBE_PATH}?nonce=${encodeURIComponent(nonce).slice(0, 128)}` : PROBE_PATH;
@@ -170,7 +170,7 @@ export async function probeIdentify(o = {}) {
     try {
       req = mod.request({
         host: ip, port, path, method: 'GET',
-        // 用原始 host 做 SNI 与 Host 头，连接的却是已校验过的 IP
+        
         ...(secure ? { rejectUnauthorized: false, servername: net.isIP(host) ? undefined : host } : {}),
         agent: false, timeout: timeoutMs,
         headers: { host: net.isIP(host) ? `${host}:${port}` : `${host}:${port}`, 'user-agent': 'FWArmy-probe/1', accept: 'application/json', connection: 'close' },
@@ -180,7 +180,7 @@ export async function probeIdentify(o = {}) {
         res.on('data', (d) => {
           total += d.length;
           if (total > PROBE_MAX_RESPONSE_BYTES) {
-            try { req.destroy(); } catch { /* noop */ }
+            try { req.destroy(); } catch {  }
             finish(fail('response-too-large'));
             return;
           }
@@ -194,7 +194,7 @@ export async function probeIdentify(o = {}) {
           const pub = String(j.identityPub || '');
           const matched = !!expect && pub === expect;
           if (expect && !matched) return finish(fail('identity-mismatch', { ms: Date.now() - t0 }));
-          // 二期：nonce 签名校验（被探方用私钥签 "fwarmy-probe|v1|{nonce}"）
+          
           let nonceVerified = null;
           if (nonce) {
             const sig = String(j.sig || '');
@@ -222,13 +222,13 @@ export async function probeIdentify(o = {}) {
     } catch (e) {
       return finish(fail('socket-error', { detail: String((e && e.message) || e).slice(0, 80) }));
     }
-    req.on('timeout', () => { try { req.destroy(new Error('timeout')); } catch { /* noop */ } });
+    req.on('timeout', () => { try { req.destroy(new Error('timeout')); } catch {  } });
     req.on('error', (e) => {
       const m = String((e && e.code) || (e && e.message) || e);
       if (/timeout/i.test(m)) return finish(fail('timeout'));
       if (/ECONNREFUSED/i.test(m)) return finish(fail('connection-refused'));
       if (/EHOSTUNREACH|ENETUNREACH|EADDRNOTAVAIL/i.test(m)) return finish(fail('connection-refused', { detail: m }));
-      // TLS 层失败：Node 会把证书/握手错误抛成 ERR_TLS_* 或 self-signed 之类
+      
       if (/tls|ssl|certificate|handshake|alert/i.test(m)) return finish(fail('tls-handshake-failed', { detail: m.slice(0, 80) }));
       finish(fail('socket-error', { detail: m.slice(0, 80) }));
     });
@@ -238,29 +238,29 @@ export async function probeIdentify(o = {}) {
   const prefer = ['identity-mismatch', 'nonce-mismatch', 'bad-json', 'http-error', 'response-too-large', 'tls-handshake-failed', 'timeout', 'connection-refused'];
   let last = null;
   for (const ip of candidates) {
-    // 先试 HTTPS，失败再试 HTTP 明文（被探方必须在两种模式下都返回 200，否则会假阴性）
+    
     const r1 = await attempt(true, ip);
     if (r1.reachable) return r1;
     const r2 = await attempt(false, ip);
     if (r2.reachable) return { ...r2, tlsNote: r1.reason ? `https 失败：${r1.reason}` : '' };
-    // 两次都失败：优先报告更有信息量的那个原因
+    
     const pick = prefer.find((p) => r1.reason === p || r2.reason === p) || r1.reason;
     last = fail(pick, { https: r1.reason, http: r2.reason, ms: Date.now() - t0, tried: candidates.length });
   }
   return last || fail('dns-failed');
 }
 
-/**
- * 回拨服务：限速、并发上限、封禁、审计。
- * @param {object} o { cfg: () => 归一化配置, log: (level,msg)=>void, now: ()=>number }
- */
+
+
+
+
 export function createProbeService(o = {}) {
   const cfg = o.cfg || (() => ({ ...PROBE_DEFAULTS }));
   const log = o.log || (() => {});
   const now = o.now || (() => Date.now());
-  /** key → { minute, count } */
+  
   const buckets = new Map();
-  /** ip → { fails, bannedUntil } */
+  
   const bans = new Map();
   let inFlight = 0;
   const stats = { total: 0, reachable: 0, unreachable: 0, rateLimited: 0, banned: 0, blocked: 0, concurrencyRejected: 0, byReason: {} };
@@ -287,10 +287,10 @@ export function createProbeService(o = {}) {
     if (bans.size > 20_000) { for (const k of bans.keys()) { const v = bans.get(k); if (v && !(v.bannedUntil > now())) { bans.delete(k); break; } } }
   }
 
-  /**
-   * 处理一次探测请求（已通过凭据鉴权）。
-   * @returns {Promise<object>} JSON 响应体
-   */
+  
+
+
+
   async function handle({ body, credId, ip }) {
     const c = cfg();
     if (!c.enabled) return { ok: false, error: 'probe-disabled' };
@@ -321,7 +321,7 @@ export function createProbeService(o = {}) {
       r = { ok: true, reachable: false, reason: 'socket-error', detail: String((e && e.message) || e).slice(0, 120), ms: 0 };
     } finally { inFlight -= 1; }
 
-    // 审计：只记 host:port 与结果原因（不记凭据明文、不记响应体内容）
+    
     stats.byReason[r.reason || 'reachable'] = (stats.byReason[r.reason || 'reachable'] || 0) + 1;
     if (r.reachable) stats.reachable += 1; else { stats.unreachable += 1; if (r.reason === 'blocked-by-policy') { stats.blocked += 1; noteBlocked(ip); } }
     log('INFO', `[probe] ${host}:${port} → ${r.reachable ? 'reachable' : r.reason}（${r.ms}ms）`);

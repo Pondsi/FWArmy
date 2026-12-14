@@ -11,7 +11,7 @@ html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font:14px/1.
 body{padding:20px 20px 48px}
 .wrap{max-width:1240px;margin:0 auto}
 header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px}
-/* R135l/m：右侧区（公网 IP / 电源 / 帮助）——公网 IP 独占一行在按钮上方；电源按钮在帮助左侧，位置固定 */
+
 .hright{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 .hrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
 #powerBtn{min-width:96px}
@@ -58,7 +58,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 button.sm{padding:5px 9px;font-size:12px}
 .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 .tablewrap{overflow:auto;border:1px solid var(--line);border-radius:8px}
-/* 只有"行数随数据变化"的列表才限高+滚动；固定行数的汇总表保持自然高度。 */
+
 .tablewrap.scroll{max-height:min(72vh,760px);overscroll-behavior:contain}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0 0 8px;color:var(--muted);font-size:12px;line-height:1.5}
 .legend span{white-space:nowrap}
@@ -115,7 +115,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
       <button class="sm" id="feedbackBtn" data-i18n="btn.feedback" title="在 GitHub 上反馈问题或建议（打开项目 Issues 页面）">反馈建议</button>
       <div class="pubip" id="pubIpBar" title="本机探测到的公网 IP（IPv6 优先）。点击重新探测">
         <span class="ico" id="pubIpIco">⟳</span>
-        <span id="pubIpText"></span><!-- R157：无 data-i18n——renderPubIp 全权负责文本；applyI18n 会替换首文本节点导致「检测中…」混入显示 -->
+        <span id="pubIpText"></span>
       </div>
     </div>
     <div class="hrow">
@@ -503,7 +503,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
 </div>
 </div>
 
-<!-- 语言选择（首启弹出 + 可随时打开） -->
+
 <div class="modal" id="langModal">
   <div class="box">
     <h3 data-i18n="lang.title">选择语言 / Choose language</h3>
@@ -512,7 +512,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
   </div>
 </div>
 
-<!-- 新建/编辑 -->
+
 <div class="modal" id="credModal">
   <div class="box">
     <h3 id="credModalTitle" data-i18n="cred.new">新建凭据</h3>
@@ -545,7 +545,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
   </div>
 </div>
 
-<!-- 删除 -->
+
 <div class="modal" id="delModal">
   <div class="box">
     <h3 data-i18n="del.title">删除凭据</h3>
@@ -555,7 +555,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
   </div>
 </div>
 
-<!-- 新凭据明文 -->
+
 <div class="modal" id="tokenModal">
   <div class="box">
     <h3 data-i18n="token.title">凭据已生成</h3>
@@ -565,7 +565,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
   </div>
 </div>
 
-<!-- 被扩网凭据管理（改名/流量/速度/有效期） -->
+
 <div class="modal" id="inCredModal">
   <div class="box">
     <h3 id="inCredModalTitle" data-i18n="inCred.title">管理接入凭据</h3>
@@ -588,7 +588,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
   </div>
 </div>
 
-<!-- R135p：F中继生成接入凭据（弹窗填写：名称/域名IP/端口/限额/有效期；无附加内容设置） -->
+
 <div class="modal" id="inGenModal">
   <div class="box">
     <h3 data-i18n="inGen.title">生成接入凭据</h3>
@@ -611,7 +611,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
   </div>
 </div>
 
-<!-- 完整值查看（截断显示的指纹/节点 ID/哈希等，点击展开 + 复制） -->
+
 <div class="modal" id="fullModal">
   <div class="box">
     <h3 id="fullModalTitle" data-i18n="full.title">完整内容</h3>
@@ -625,7 +625,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
 
 <script>
 'use strict';
-/* ── 多语言（R136：27 语言与 WArmy 一致；首启弹语言选择，底部常驻切换；ar/fa 自动 RTL；R138：选择持久化到服务端 + 排序）── */
+
 const LANGS = [
   ['zh-CN','简体中文','简体中文'],['zh-TW','繁體中文','繁體中文'],['en-US','English','英语'],['ja','日本語','日语'],['ko','한국어','韩语'],
   ['ru','Русский','俄语'],['es','Español','西班牙语'],['fr','Français','法语'],['pt','Português','葡萄牙语'],['eo','Esperanto','世界语'],
@@ -635,7 +635,7 @@ const LANGS = [
   ['ar','العربية','阿拉伯语'],['fa','فارسی','波斯语'],
 ];
 const RTL_LANGS = ['ar','fa'];
-/** R138：简体中文第一、繁体中文第二，其余按中文名拼音排序（Intl.Collator zh-co-pinyin，不支持时回退 localeCompare）。 */
+
 let _pinyinColl = null;
 function orderedLangs() {
   const coll = (() => {
@@ -677,14 +677,14 @@ function setLang(code, persist = true) {
   localStorage.setItem('fwarmy.lang', code);
   applyI18n();
   if ($('#langModal')) $('#langModal').classList.remove('open');
-  // R138：服务端持久化——换端口/换浏览器/程序重启都记住，不再重复弹首启窗
+  
   if (persist) {
     try {
       api('/api/admin/lang', { lang: code }).then(() => {
-        // R153：选语言后服务端会创建内置公用凭据（名称按此时语言）——刷新列表让它们显示
+        
         refresh();
       }).catch(() => {});
-    } catch { /* 本地模式/离线时仅浏览器记忆 */ }
+    } catch {  }
   }
 }
 function renderLangPicker(target) {
@@ -698,30 +698,30 @@ document.addEventListener('DOMContentLoaded', () => {
   const sel = $('#langSel');
   if (sel) { orderedLangs().forEach(([c, n]) => { const o = document.createElement('option'); o.value = c; o.textContent = n; sel.appendChild(o); }); sel.addEventListener('change', () => setLang(sel.value)); }
   applyI18n();
-  // R138：localStorage 无记录时查服务端（换端口/换浏览器/重启都记住）；R148：服务端「已展示过弹窗」时不再每次弹（托盘/无痕浏览器）
+  
   if (!localStorage.getItem('fwarmy.lang')) {
     api('/api/admin/lang').then((j) => {
       if (j && j.ok) {
         if (j.lang) setLang(j.lang, false);
-        else if (j.asked) { /* 服务端已问过语言，直接默认（zh-CN），不再弹窗 */ }
+        else if (j.asked) {  }
         else {
           $('#langModal').classList.add('open');
-          api('/api/admin/lang', { asked: true }).catch(() => {}); // 标记已展示——之后任何浏览器/托盘打开都不再弹
+          api('/api/admin/lang', { asked: true }).catch(() => {}); 
         }
       } else $('#langModal').classList.add('open');
     }).catch(() => $('#langModal').classList.add('open'));
   } else {
-    // R168b：浏览器已有语言记录但服务端从未记录（全新数据目录/新实例场景）——把本地语言同步给服务端，
-    // 触发内置公用凭据创建（否则中继页没有默认的「公用/公用1」）
+    
+    
     api('/api/admin/lang').then((j) => {
       if (j && j.ok && !j.lang) setLang(LANG, true);
     }).catch(() => {});
   }
 });
-/* ── 翻译表：zh-CN 为基准；en-US/zh-TW 完整；其余语言核心键同源翻译，缺失回退 en-US ── */
+
 const I18N = {
 'zh-CN': {
-/* R177d: Web tunnel / ACME / inbound probe */
+
 'tab.tunnel':'Web 隧道','tls.acme':'自动证书（ACME）','tn.title':'Web 隧道（帧泵）','tn.enable':'启用 Web 隧道','tn.blind':'本机只在两条连接之间盲转发密文帧：不解析、不排队、不缓存、不落盘。内容由手机与桌面端到端加密，本机没有密钥。','tn.defaultOn':'0.8.13 起本机默认开启隧道转发。若不想让本机为手机浏览器与桌面之间转发加密帧，取消上方勾选即可；关闭会立即优雅断开现有隧道。','tn.blindTitle':'本机看不到内容，但会看到连接时间与流量大小','tn.warnTitle':'开启前请确认','tn.warn1':'开启后本机为手机浏览器与你的桌面之间转发加密帧。','tn.warn2':'本机看不到内容（帧是端到端加密的），但会看到连接时间与流量大小。','tn.warn3':'隧道不排队、不缓存、不重传：连接断开时在途帧立即丢弃，可靠性由客户端负责。','tn.warn4':'隧道会占用带宽与连接资源，请在下方设置上限；隧道超限不会影响消息中继。','tn.limits':'上限与治理','tn.saveLimits':'保存上限','tn.maxTunnels':'最大隧道数','tn.maxPeersPerTunnel':'每隧道浏览器连接数','tn.maxFrameKib':'单帧上限（KiB）','tn.tunnelMibPerMin':'每隧道流量上限（MiB/分）','tn.instanceMibPerMin':'本机隧道总流量上限（MiB/分）','tn.idleSec':'空闲超时（秒）','tn.ttlHours':'隧道最长存活（小时）','tn.agentGraceSec':'桌面断线重连宽限（秒）','tn.peerIpPerMin':'每 IP 每分钟连接尝试','tn.peerFailBan':'连续失败多少次后封禁','tn.peerBanMin':'封禁时长（分钟）','tn.active':'活动隧道','tn.count':'当前隧道 {n} / {m}','tn.peerIps':'被跟踪的来源 IP：{n}','tn.instThisMin':'本机本分钟流量','tn.empty':'当前没有活动隧道','tn.thTid':'隧道 ID','tn.thAgent':'桌面','tn.thPeers':'浏览器','tn.thAge':'已存活','tn.thExpire':'到期','tn.thInOut':'入 / 出流量','tn.thThisMin':'本分钟','tn.inGrace':'重连宽限中','tn.revoke':'撤销','tn.revokeNoId':'隧道 ID 缺失，无法撤销','tn.warnRevoke':'撤销隧道 {t} 后，该隧道上的手机与桌面都会立即断开，需要重新扫码。确定撤销？','tn.stOpened':'累计开通','tn.stClosed':'累计关闭','tn.stPeerAccepted':'浏览器接入','tn.stPeerRejected':'浏览器拒绝','tn.stFrames':'转发帧数','tn.stBytes':'转发字节','tn.stNoAgent':'因无桌面而丢弃','tn.stNoPeer':'因无浏览器而丢弃','tn.stLimit':'因超限被拒','tn.toastOn':'已启用 Web 隧道','tn.toastOff':'已停用 Web 隧道（现有连接已优雅关闭）','tn.toastSaved':'上限已保存','tn.toastRevoked':'隧道已撤销','tn.toastLoadFail':'读取隧道状态失败','tn.toastRange':'{f} 超出允许范围（{a} – {b}），已按范围夹紧','ac.domain':'域名','ac.altNames':'附加域名（逗号分隔）','ac.email':'账户邮箱（到期提醒）','ac.directory':'ACME 服务','ac.dirProd':'Let\'s Encrypt（正式）','ac.dirStaging':'Let\'s Encrypt（测试）','ac.dirGoogle':'Google Trust Services','ac.challenge':'验证方式','ac.chHttp':'HTTP-01（需要 TCP 80 可入站）','ac.chDns':'DNS-01（不需要开放端口，推荐给 NAT 后）','ac.acmePort':'HTTP-01 端口','ac.dnsProvider':'DNS 服务商','ac.pvDuckdns':'DuckDNS（免费子域，推荐无域名用户）','ac.pvCloudflare':'Cloudflare DNS','ac.pvWebhook':'通用 Webhook（自备能写 TXT 的 HTTPS 端点）','ac.duckToken':'DuckDNS Token','ac.cfApiToken':'Cloudflare API Token','ac.whUrl':'Webhook URL（必须 https）','ac.whToken':'Webhook Token','ac.whMethod':'请求方法','ac.whDomain':'Webhook 域名（可选）','ac.renewDaysBefore':'提前多少天续期','ac.save':'保存并签发','ac.renew':'立即续期','ac.busy':'正在签发…','ac.renewing':'签发中','ac.idle':'空闲','ac.credSaved':'DNS 凭据已加密保存','ac.credEmpty':'（未设置）','ac.warnTitle':'切换到自动证书前必读','ac.warn':'切换后证书指纹会改变，且每次自动续期都会再变一次。所有已固定本机指纹（pin）的对端会在续期后失联——请让它们改用「域名 + 系统 CA 校验（verify）」模式。','ac.warnAsk':'我已了解指纹会变化，仍要切换','ac.cardDomain':'域名','ac.cardFp':'当前指纹','ac.cardNotAfter':'有效期至','ac.cardDaysLeft':'剩余天数','ac.cardRenewals':'续期次数','ac.cardLastAttempt':'上次尝试','ac.cardLastSuccess':'上次成功','ac.cardProgress':'状态','ac.notIssued':'尚未签发证书','ac.needRenewal':'需要续期','ac.lastError':'上次错误','ac.toastSaved':'ACME 配置已保存','ac.toastNeedDomain':'自动证书模式必须填写域名','ac.toastRenewOk':'证书已更新（新指纹已生效）','ac.toastRenewFail':'签发/续期失败（继续使用现有证书）','ac.toastLoadFail':'读取证书状态失败',
 'app.tagline':'WArmy专属服务器','foot.note':'WArmy专属服务器，和 WArmy 主应用分开安装。数据目录：','lang.title':'选择语言 / Choose language','btn.ok':'确定','btn.add':'添加','btn.copy':'复制','btn.close':'关闭','btn.delete':'删除','btn.generate':'生成凭据','btn.refresh':'刷新','btn.help':'帮助','btn.feedback':'反馈建议',
 'tab.relay':'中继','tab.frelay':'F中继','tab.expand':'扩网','tab.dht':'DHT 组网','tab.logs':'日志','tab.update':'更新','tab.ports':'端口',
@@ -766,7 +766,7 @@ const I18N = {
 'ports.entryNote':'管理入口端口（不可暂停/删除，仅可更改）','ports.mobileNote':'手机 Web 专用端口（固定保留・不可删除/停用・默认开启・允许 ws:// 明文，无需证书）','ports.entryHint':'当前管理入口：{u}——更改后下次访问用新端口；旧端口继续作为普通业务端口监听。',
 },
 'en-US': {
-/* R177d: Web tunnel / ACME / inbound probe */
+
 'tab.tunnel':'Web Tunnel','tls.acme':'Automatic certificate (ACME)','tn.title':'Web Tunnel (frame pump)','tn.enable':'Enable Web Tunnel','tn.blind':'This server blindly relays encrypted frames between two connections: it never parses, queues, caches, or writes them to disk. Content is encrypted end to end between the phone and the desktop; this server holds no keys.','tn.defaultOn':'Since 0.8.13 this machine relays tunnel frames by default. To stop relaying between a phone browser and a desktop, untick the box above; turning it off closes existing tunnels gracefully.','tn.blindTitle':'This server cannot see the content, but it does see connection times and traffic volume','tn.warnTitle':'Before you enable it','tn.warn1':'When enabled, this server relays encrypted frames between a phone browser and your desktop.','tn.warn2':'It cannot read the content (frames are end-to-end encrypted), but it does see connection times and traffic volume.','tn.warn3':'The tunnel never queues, caches, or retransmits: in-flight frames are dropped the moment either side disconnects. Reliability is the client application job.','tn.warn4':'Tunnels consume bandwidth and connections. Set the limits below. Tunnel limits never affect message relaying.','tn.limits':'Limits and governance','tn.saveLimits':'Save limits','tn.maxTunnels':'Max tunnels','tn.maxPeersPerTunnel':'Browser connections per tunnel','tn.maxFrameKib':'Max frame size (KiB)','tn.tunnelMibPerMin':'Per-tunnel traffic cap (MiB/min)','tn.instanceMibPerMin':'Instance-wide tunnel traffic cap (MiB/min)','tn.idleSec':'Idle timeout (s)','tn.ttlHours':'Max tunnel lifetime (h)','tn.agentGraceSec':'Desktop reconnect grace (s)','tn.peerIpPerMin':'Connect attempts per IP per minute','tn.peerFailBan':'Consecutive failures before ban','tn.peerBanMin':'Ban duration (min)','tn.active':'Active tunnels','tn.count':'Tunnels {n} / {m}','tn.peerIps':'Source IPs tracked: {n}','tn.instThisMin':'Instance traffic this minute','tn.empty':'No active tunnels','tn.thTid':'Tunnel ID','tn.thAgent':'Desktop','tn.thPeers':'Browsers','tn.thAge':'Age','tn.thExpire':'Expires','tn.thInOut':'In / Out','tn.thThisMin':'This minute','tn.inGrace':'reconnect grace','tn.revoke':'Revoke','tn.revokeNoId':'Tunnel ID missing; cannot revoke','tn.warnRevoke':'Revoking tunnel {t} disconnects the phone and desktop on it immediately; they will need a new QR code. Revoke?','tn.stOpened':'Opened','tn.stClosed':'Closed','tn.stPeerAccepted':'Browsers accepted','tn.stPeerRejected':'Browsers rejected','tn.stFrames':'Frames relayed','tn.stBytes':'Bytes relayed','tn.stNoAgent':'Dropped (no desktop)','tn.stNoPeer':'Dropped (no browser)','tn.stLimit':'Rejected (limit)','tn.toastOn':'Web Tunnel enabled','tn.toastOff':'Web Tunnel disabled (existing connections closed gracefully)','tn.toastSaved':'Limits saved','tn.toastRevoked':'Tunnel revoked','tn.toastLoadFail':'Failed to load tunnel status','tn.toastRange':'{f} is outside the allowed range ({a} – {b}) and was clamped','ac.domain':'Domain','ac.altNames':'Extra domains (comma separated)','ac.email':'Account email (expiry notices)','ac.directory':'ACME service','ac.dirProd':'Let\'s Encrypt (production)','ac.dirStaging':'Let\'s Encrypt (staging)','ac.dirGoogle':'Google Trust Services','ac.challenge':'Challenge','ac.chHttp':'HTTP-01 (needs inbound TCP 80)','ac.chDns':'DNS-01 (no open port needed; recommended behind NAT)','ac.acmePort':'HTTP-01 port','ac.dnsProvider':'DNS provider','ac.pvDuckdns':'DuckDNS (free subdomain; recommended without a domain)','ac.pvCloudflare':'Cloudflare DNS','ac.pvWebhook':'Generic webhook (your own HTTPS endpoint that can write TXT)','ac.duckToken':'DuckDNS token','ac.cfApiToken':'Cloudflare API token','ac.whUrl':'Webhook URL (must be https)','ac.whToken':'Webhook token','ac.whMethod':'HTTP method','ac.whDomain':'Webhook domain (optional)','ac.renewDaysBefore':'Renew this many days early','ac.save':'Save and issue','ac.renew':'Renew now','ac.busy':'Issuing…','ac.renewing':'Issuing','ac.idle':'Idle','ac.credSaved':'DNS credential stored encrypted','ac.credEmpty':'(not set)','ac.warnTitle':'Read this before switching to automatic certificates','ac.warn':'The certificate fingerprint changes when you switch, and changes again on every automatic renewal. Any peer that pinned this server fingerprint will fail after renewal - switch those peers to domain plus system CA verification (verify) mode.','ac.warnAsk':'I understand the fingerprint will change','ac.cardDomain':'Domain','ac.cardFp':'Current fingerprint','ac.cardNotAfter':'Valid until','ac.cardDaysLeft':'Days left','ac.cardRenewals':'Renewals','ac.cardLastAttempt':'Last attempt','ac.cardLastSuccess':'Last success','ac.cardProgress':'State','ac.notIssued':'No certificate issued yet','ac.needRenewal':'Renewal needed','ac.lastError':'Last error','ac.toastSaved':'ACME settings saved','ac.toastNeedDomain':'Automatic certificate mode requires a domain','ac.toastRenewOk':'Certificate updated (new fingerprint is live)','ac.toastRenewFail':'Issue/renew failed (still serving the current certificate)','ac.toastLoadFail':'Failed to load certificate status',
 'app.tagline':'WArmy relay server','foot.note':'Dedicated relay server for WArmy, installed separately. Data:','lang.title':'Choose language','btn.ok':'OK','btn.add':'Add','btn.copy':'Copy','btn.close':'Close','btn.delete':'Delete','btn.generate':'Generate credential','btn.refresh':'Refresh','btn.help':'Help','btn.feedback':'Feedback',
 'tab.relay':'Relay','tab.frelay':'F-relay','tab.expand':'Expand','tab.dht':'DHT network','tab.logs':'Logs','tab.update':'Update','tab.ports':'Ports',
@@ -1525,7 +1525,7 @@ const $$ = (s) => Array.from(document.querySelectorAll(s));
 let S = null, E = null, SEC = null, R = null, U = null, D = null, firstRun = null, editing = null, deleting = null, cfgDirty = false, activeTab = 'overview';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-/* R135k：表头气泡提示——所有动态渲染的表格统一注入（MutationObserver 覆盖重绘） */
+
 const TH_TITLES = {
   '范围': '统计范围（今日 / 本月 / 累计）',
   '请求': '业务请求次数（含拒绝/失败）',
@@ -1574,11 +1574,30 @@ function applyThTitles() {
     if (TH_TITLES[t] && !th.title) th.title = TH_TITLES[t];
   });
 }
-new MutationObserver(applyThTitles).observe(document.documentElement, { childList: true, subtree: true });
+
+
+
+function alignTh() {
+  document.querySelectorAll('table').forEach((tb) => {
+    const ths = tb.querySelectorAll('tr > th');
+    if (!ths.length) return;
+    const firstBody = tb.querySelector('tr:nth-child(2)');
+    if (!firstBody) return;
+    const tds = firstBody.children;
+    ths.forEach((th, i) => {
+      const td = tds[i];
+      if (!td || td.tagName !== 'TD') return;
+      const right = td.classList.contains('num') || td.classList.contains('right');
+      th.classList.toggle('num', right);
+    });
+  });
+}
+new MutationObserver(() => { applyThTitles(); alignTh(); }).observe(document.documentElement, { childList: true, subtree: true });
 applyThTitles();
+alignTh();
 const num = (n) => Number(n || 0).toLocaleString('zh-CN');
-// 字节单位：一路到 QB。累计值按 1 GB/s 连续写 1000 年也只有约 31 EB，
-// 到 QB（2^100 B）留了十几个数量级的余量，不会出现"TB 不够用"。
+
+
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB', 'RB', 'QB'];
 const fmtBytes = (n) => {
   n = Number(n) || 0;
@@ -1590,9 +1609,9 @@ const fmtBytes = (n) => {
   while (n >= 1024 && i < BYTE_UNITS.length - 1) { n /= 1024; i++; }
   return sign + (n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)) + ' ' + BYTE_UNITS[i];
 };
-/** 精确字节数（放 title，鼠标悬停可看原值）。 */
+
 const exBytes = (n) => Number(n || 0).toLocaleString('zh-CN') + ' B';
-/** 计数自适应单位：万/亿/万亿（英文 K/M/B/T）。累计值再大也不会撑破单元格。 */
+
 const CN_CNT = [[1e12, '万亿'], [1e8, '亿'], [1e4, '万']];
 const EN_CNT = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
 const cnt = (n) => {
@@ -1607,9 +1626,9 @@ const cnt = (n) => {
   }
   return v0.toLocaleString(LANG === 'en-US' ? 'en-US' : 'zh-CN');
 };
-/** 精确计数（放 title）。 */
+
 const exCount = (n) => Number(n || 0).toLocaleString('zh-CN');
-/** 带单位的用量单元格：主行次数、次行流量，全部带单位与悬停原值。 */
+
 const useCell = (b) => `<div class="cell-main" title="请求 ${exCount(b.requests)} 次">${cnt(b.requests)} ${_t('card.times')}</div>`
   + `<div class="cell-sub" title="流量 ${exBytes(b.bytes)}">${fmtBytes(b.bytes)}</div>`;
 const fmtDur = (sec) => {
@@ -1637,10 +1656,10 @@ const fromMb = (v) => {
   if (!Number.isFinite(n) || n < 0) throw new Error('请输入 ≥ 0 的数字');
   return n === 0 ? 0 : Math.round(n * 1048576);
 };
-// R135l：静态预览模式（file:// 直接打开界面，不运行程序）——界面/气泡/帮助文档可验收，提示静默
+
 const STATIC_MODE = location.protocol === 'file:';
 
-/* ── R135m/n：静态预览空结构（file:// 打开不运行程序时，表格保留表头，数据为空显示 0/无统计）── */
+
 function emptyStats() {
   return { requests: 0, bytes: 0, bytesIn: 0, bytesOut: 0, relayed: 0, delivered: 0, rejected: 0, offline: 0 };
 }
@@ -1694,7 +1713,7 @@ function loadDemoView() {
   $('#ptEntryHint').textContent = '';
   renderPubIp(S.publicIp);
 }
-// R135m：静态预览演示数据——调用在文件最末尾执行（let P/D/E 等声明之后，避免 TDZ）
+
 function toast(msg, err) {
   const t = $('#toast');
   t.textContent = msg;
@@ -1711,9 +1730,9 @@ async function api(path, body, _retried) {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (e) {
-    // R135n：静态预览模式（未运行程序）下任何操作给出明确提示，而不是静默失败
+    
     if (STATIC_MODE) throw new Error('静态预览模式：未连接服务器，此操作需运行程序');
-    // R135f：网络抖动/keep-alive 竞态（服务器刚关闭空闲连接被复用）时自动重试一次
+    
     if (!_retried) {
       await new Promise((res) => setTimeout(res, 150));
       return api(path, body, true);
@@ -1737,7 +1756,7 @@ function switchTab(name) {
   if (name === 'update') loadUpdate();
   if (name === 'ports') loadPorts();
 }
-// R135：文案里的「端口」超链接 → 跳转端口设置页
+
 document.addEventListener('click', (ev) => {
   const g = ev.target.closest('[data-goto]');
   if (!g) return;
@@ -1797,7 +1816,7 @@ function render() {
     [_t('card.unauth'), num(S.unauthorized), _t('card.unauth.sub')],
   ].map(([k, v, s]) => `<div class="card"><div class="k">${k}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join('');
 
-  // R153：中继页「生成凭据」右侧显示本站 TLS 指纹（WArmy 客户端固定指纹时核对）
+  
   const rf = $('#relayFp');
   if (rf) {
     const fp = S.tls && S.tls.fingerprint;
@@ -1813,13 +1832,13 @@ function render() {
   const ov = S.perCredential.map((c) =>
     `<tr><td>${esc(c.name)}</td><td>${c.disabled ? _t('card.disabled') : _t('st.valid')}</td><td class="num">${num(c.speed.reqPerMin)} ${_t('card.perMin')}<div class="cell-sub">${fmtBytes(c.speed.bytesPerMin)}/min</div></td><td>${usageCell(c.today)}</td><td>${usageCell(c.month)}</td><td>${usageCell(c.year)}</td><td>${usageCell(c.total)}</td><td class="num">${num(c.peakPerMin)}</td><td>${limText(c)}</td><td class="muted">${fmtTime(c.lastUsed)}</td></tr>`).join('');
 
-  // R134：与 F中继相同的列表格式——名称 / 标识（中间+末尾）/ 端口 / 状态 / 请求 / 最近使用 / 操作
+  
   const lp = S.listeningPorts || [];
   $('#credTable').innerHTML =
     `<tr><th>${_t('tbl.name')}</th><th>${_t('tbl.masked')}</th><th>${_t('tbl.port')}</th><th>${_t('tbl.status')}</th><th>${_t('tbl.requests')}</th><th>${_t('tbl.lastUse')}</th><th>${_t('tbl.actions')}</th></tr>` +
     (S.perCredential.map((c) =>
       `<tr><td>${esc(c.name)}<div class="cell-sub">${c.endpoint ? _t('cred.endpoint') + ' ' + esc(c.endpoint.host) + ':' + c.endpoint.port : _t('cred.noEndpoint')}</div></td>` +
-      // R153：内置公用凭据明文显示（截断+点击弹窗看完整/复制）；自创凭据仍只显示标识（不可回看明文）
+      
       `<td>${c.public && c.publicToken
         ? clipFull(c.publicToken, 20)
         : `<code>${esc(c.masked || '—')}</code>`}</td>` +
@@ -1859,7 +1878,7 @@ function render() {
   if (S.firstRunPending && !firstRun) loadFirstRun();
   if (firstRun && firstRun.pending) showFirstRun();
 }
-/** 单位换算显示：toFixed(2) 会丢精度（保存回来字节漂移）；用 6 位小数 + 去尾零，往返在 1 字节内。 */
+
 const mbShow = (bytes) => String(+(Number(bytes) / 1048576).toFixed(6));
 const kbShow = (bytes) => String(+(Number(bytes) / 1024).toFixed(3));
 const secShow = (ms) => String(+(Number(ms) / 1000).toFixed(3));
@@ -1885,7 +1904,7 @@ async function loadFirstRun() {
   if (firstRun && firstRun.pending) showFirstRun();
 }
 function showFirstRun() {
-  // R140：元素可能因版本组合缺失——判空避免整页报错
+  
   const fr = $('#firstRun');
   if (fr) fr.hidden = false;
   const tok = $('#firstRunToken');
@@ -1894,14 +1913,14 @@ function showFirstRun() {
 let refreshInFlight = false;
 const CRED_PAGE_SIZE = 200;
 let credPage = 0;
-/* ── 公网 IP（R131：顶部常驻显示 IPv4/IPv6；启动自动探测，点击重新探测带 ≥1s 转圈动画）── */
+
 let pubIpLoading = false;
 function renderPubIp(p) {
   p = p || {};
   const bar = $('#pubIpBar');
   if (!bar) return;
   if (p.at) {
-    // R132：IPv4/IPv6 固定都显示，没有则显示【无】（不能缺省不显示）
+    
     const none = _t('pubip.none');
     $('#pubIpText').innerHTML =
       `${_t('pubip.label')}: IPv4 ${p.ipv4 ? `<b>${esc(p.ipv4)}</b>` : `<b>${none}</b>`} · IPv6 ${p.ipv6 ? `<b>${esc(p.ipv6)}</b>` : `<b>${none}</b>`}`;
@@ -1918,7 +1937,7 @@ async function refreshPublicIp(animate) {
   const t0 = Date.now();
   let j = null;
   try { j = await api('/api/admin/public-ip', {}); } catch { $('#pubIpText').textContent = _t('pubip.fail'); }
-  const rest = Math.max(0, 1100 - (Date.now() - t0)); // 点击后动画 ≥1 秒，让用户知道在刷新
+  const rest = Math.max(0, 1100 - (Date.now() - t0)); 
   if (rest > 0) await new Promise((r) => setTimeout(r, rest));
   if (ico) ico.classList.remove('spin');
   pubIpLoading = false;
@@ -1927,7 +1946,7 @@ async function refreshPublicIp(animate) {
     if (S) S.publicIp = np;
     if (E) E.publicIp = np;
     renderPubIp(np);
-    if (E) fillInGenHost(); // R135p：公网 IP 刷新后同步 F中继生成弹窗的默认地址
+    if (E) fillInGenHost(); 
   }
 }
 function fillInGenHost() {
@@ -1940,12 +1959,12 @@ function fillInGenHost() {
   }
 }
 $('#pubIpBar').addEventListener('click', () => refreshPublicIp(true));
-// 反馈建议：打开项目 GitHub Issues（新窗口）
+
 $('#feedbackBtn').addEventListener('click', () => {
   try { window.open('https://github.com/Pondsi/FWArmy/issues', '_blank', 'noopener'); }
   catch { toast('https://github.com/Pondsi/FWArmy/issues', false); }
 });
-// R135k/l：帮助文档——服务器导出到数据目录并用系统命令打开（file:// 本地路径，程序自行识别）；未连接服务器（静态预览）时直接打开同目录 help.html
+
 $('#helpBtn').addEventListener('click', async () => {
   try {
     const j = await api('/api/admin/help-open', {});
@@ -1959,7 +1978,7 @@ $('#helpBtn').addEventListener('click', async () => {
     } catch { toast('帮助文档打开失败', true); }
   }
 });
-// R144：一键复制给 AI——动态拼本站信息 + 完整说明文件路径
+
 function copyForAI() {
   const info = {
     version: (U && U.current) || '—',
@@ -1992,7 +2011,7 @@ function copyForAI() {
     '2. 凭据是敏感信息：服务器只存哈希，不要要求用户重复提供明文；',
     '3. 公网部署常见问题顺序：端口页状态 → 云安全组/防火墙放行（TCP 业务端口 + UDP 443/62666）→ TLS 指纹 → DHT 引导。',
   ].join('\n');
-  window.__aiCopyText = text; // 供测试/调试读取（不参与复制内容语义）
+  window.__aiCopyText = text; 
   const copy = () => {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(() => toast('已复制给 AI ✓'), () => toast('复制失败，请手动复制', true));
@@ -2011,33 +2030,33 @@ async function refresh() {
   refreshInFlight = true;
   try {
     S = await api(`/api/admin/stats?limit=${CRED_PAGE_SIZE}&offset=${credPage * CRED_PAGE_SIZE}`);
-    // 翻页后删掉了最后一页的凭据 → 回退到最后一页再取一次
+    
     if (S && S.credTotal > 0 && credPage > 0 && S.credOffset >= S.credTotal) {
       credPage = Math.max(0, Math.ceil(S.credTotal / CRED_PAGE_SIZE) - 1);
       S = await api(`/api/admin/stats?limit=${CRED_PAGE_SIZE}&offset=${credPage * CRED_PAGE_SIZE}`);
     }
     renderPubIp(S.publicIp);
-    // R131：公网 IP 自动探测（页面加载且缓存为空时静默触发一次，无需用户点击）
+    
     if ((!S.publicIp || !S.publicIp.at) && !pubIpLoading) void refreshPublicIp(false);
     SEC = await api('/api/admin/security').catch(() => null);
     render();
-    // R165：自动重启定时器状态（间隔/下次时间/距离几天）
+    
     try {
       const ar = await api('/api/admin/autorestart').catch(() => null);
       if (ar && ar.autorestart) renderAutoRestart(ar.autorestart);
-    } catch { /* 旧版本无此接口则跳过 */ }
-    // R146：托盘状态（health 带 tray 字段，来自 fwarmy-tray.ps1 写入的 tray-state.json）
+    } catch {  }
+    
     try {
       const h = await fetch('/api/health', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
       if (h && h.tray) renderTrayState(h.tray);
-    } catch { /* noop */ }
+    } catch {  }
   } catch (e) {
     toast(_t('toast.srvErr') + e.message, true);
     setPowerStopped();
   }
   finally { refreshInFlight = false; }
 }
-/* ── R165：自动重启定时器 ── */
+
 let AR = null;
 function localInputValue(ms) {
   const d = new Date(Number(ms) || 0);
@@ -2050,10 +2069,10 @@ function arApproxText(hours) {
   const s = d >= 10 ? Math.round(d) : +(d).toFixed(1);
   return _t('ar.approx').replace('{d}', s);
 }
-/* ── R181：添加证书（两种状态：有证书 / 无证书或只有自签） ──
- * 产品只要求公网 IP，**不要求域名、不要求证书**；默认自签。
- * 两个按钮各开一次资源管理器；证书+私钥齐全后自动上传验证：
- * 通过 ⇒ 自动切到 user-cert 并热加载；不通过 ⇒ 一个字节都不改，维持原模式。 */
+
+
+
+
 let stagedCert = '', stagedKey = '', stagedCertName = '', stagedKeyName = '', certMsg = '', certMsgErr = false;
 function certModeText() {
   const t = (S && S.tls) || {};
@@ -2183,7 +2202,7 @@ $('#arSave')?.addEventListener('click', async () => {
     await refresh();
   } catch (e) { toast(e.message, true); }
 });
-/** R146：托盘状态显示（ok=已注册·默认在溢出区；no-interactive-session=无桌面会话；error=失败原因）。 */
+
 function renderTrayState(t) {
   const el = $('#trayState');
   if (!el) return;
@@ -2208,7 +2227,7 @@ async function loadLogs() {
   } catch (e) { $('#logBox').textContent = '读取失败：' + e.message; }
 }
 
-/* ── 自动更新 ─────────────────────────────────────────────────────── */
+
 function updAutoText(v) {
   return v === 'install' ? _t('upd.install') : v === 'check' ? '检查并提示' : _t('btn.close');
 }
@@ -2224,7 +2243,7 @@ function renderUpdate() {
     [_t('card.queue'), String(U.queue || 0), '重启会丢失内存队列'],
     [_t('card.lastCheck'), U.lastCheck ? fmtTime(U.lastCheck) : '—', U.lastError ? _t('upd.err') + U.lastError : ''],
   ];
-  // R152：更新渲染全部元素判空——页面与服务器版本混搭/部分元素缺失时静默降级，不整页报错
+  
   const el = (id) => document.getElementById(id);
   const setHtml = (id, h) => { const e = el(id); if (e) e.innerHTML = h; };
   const setText = (id, t) => { const e = el(id); if (e) e.textContent = t; };
@@ -2235,11 +2254,11 @@ function renderUpdate() {
   let msg = '';
   if (U.installing) msg = _t('upd.msg.installing');
   else if (U.staged) {
-    // R135z：更新已应用（版本已最新）时不再显示「等待重启」——交接中给更准确的文案
+    
     msg = (!U.updateAvailable && U.lastInstall && U.lastInstall.ok) ? _t('upd.msg.stagedDone') : _t('upd.msg.staged');
   }
   else if (U.lastError) {
-    // R153b：更新失败原因直接显示在「检测更新」右侧（网络问题给诊断提示）
+    
     const why = /fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network/i.test(U.lastError)
       ? '（网络问题：检查本机能否访问 GitHub / Gitee 及其下载 CDN，防火墙/代理是否拦截）'
       : '';
@@ -2280,7 +2299,7 @@ async function loadUpdate() {
     else toast('读取更新状态失败：' + e.message, true);
   }
 }
-/* ── 端口管理（R133：多业务端口；R135：TCP/UDP 区分、入口端口仅可更改、UDP 暂停保留配置）── */
+
 let P = null;
 async function loadPorts() {
   try { P = await api('/api/admin/ports'); renderPorts(); }
@@ -2292,15 +2311,15 @@ function renderPorts() {
     `<tr><th>${_t('tbl.port')}</th><th>${_t('tbl.type')}</th><th>${_t('tbl.status')}</th><th>${_t('tbl.creds')}</th><th>${_t('tbl.desc')}</th><th>${_t('tbl.actions')}</th></tr>` +
     (P.items.map((it) => {
       const stTag = it.status === 'listening' ? `<span class="pill ok">${_t('card.listening')}</span>`
-        : it.status === 'paused' ? `${_t('card.paused')}` // R138：暂停 = 无外框，默认浅色字
+        : it.status === 'paused' ? `${_t('card.paused')}` 
           : `<span class="pill bad">${_t('st.errDetail')}</span>`;
       const btns = [];
       if (it.reserved) {
-        // R178b：手机 Web 专用端口为固定保留项，不给暂停/删除/改入口按钮。
-        // R178d：**也不给强制启用**——force 会杀占用进程，同机时可能杀掉别的用户服务。
+        
+        
         if (it.status !== 'listening') btns.push(`<button class="sm good" data-pt-act="resume" data-port="${it.port}" data-pt-proto="${it.protocol}">${_t('btn.resume')}</button>`);
       } else if (it.main) {
-        // R135：管理入口端口不可暂停/删除/强制启用，只能更改端口号
+        
         btns.push(`<input id="ptEntryNew" type="number" min="1" max="65535" step="1" value="${it.port}" style="width:76px" title="新的管理入口端口">`);
         btns.push(`<button class="sm good" id="ptEntrySave">${_t('btn.change')}</button>`);
       } else {
@@ -2334,7 +2353,7 @@ async function ptAction(action, port, protocol) {
     P = j.ports; renderPorts();
     if (j.start && !j.start.ok) toast('启用失败：' + (j.start.error === 'occupied' ? '端口被占用（可点「强制启用」）' : j.start.error), true);
     else {
-      if (action === 'add') $('#ptNewPort').value = ''; // R135w：添加成功才清空，失败保留输入便于修正
+      if (action === 'add') $('#ptNewPort').value = ''; 
       toast(action === 'remove' ? _t('toast.portRemoved') : (action === 'add' ? _t('toast.portAdded') : _t('toast.portOpDone')));
     }
     if (action === 'add' || action === 'remove' || action === 'pause' || action === 'resume' || action === 'force') await refresh();
@@ -2350,9 +2369,9 @@ $('#ptTable').addEventListener('click', (ev) => {
   if (b) { ptAction(b.dataset.ptAct, Number(b.dataset.port), b.dataset.ptProto); return; }
   if (ev.target.closest('#ptEntrySave')) void ptEntryChange();
 });
-/* ── Web 隧道（帧泵）：本站只在两条 WebSocket 之间盲转发不透明加密帧，看不到明文、不解析、不排队、不落盘 ── */
+
 let TN = null, tnDirty = false;
-/** 上限字段契约：key 与后端逐字一致；unit = 原始值/显示值；min/max 为原始值允许范围；label 为界面标签 i18n key。 */
+
 const TN_LIMITS = [
   { key: 'maxTunnels', id: 'tnMaxTunnels', unit: 1, min: 1, max: 4096, dp: 0, label: 'tn.maxTunnels' },
   { key: 'maxPeersPerTunnel', id: 'tnMaxPeersPerTunnel', unit: 1, min: 1, max: 64, dp: 0, label: 'tn.maxPeersPerTunnel' },
@@ -2423,8 +2442,8 @@ function renderTunnel() {
     '<tr><th>' + _t('tn.thTid') + '</th><th>' + _t('tn.thAgent') + '</th><th>' + _t('tn.thPeers') + '</th><th>' + _t('tn.thAge') + '</th><th>' + _t('tn.thExpire') + '</th><th>' + _t('tn.thInOut') + '</th><th>' + _t('tn.thThisMin') + '</th><th>' + _t('tbl.actions') + '</th></tr>' +
     ((TN.tunnels || []).map((t) => {
       const shown = String(t.tid || '');
-      // 后端只回截断 tid（末尾 …），与凭据永不回显明文同一口径；
-      // 撤销把「所见即所发」交给服务端按唯一前缀解析，绝不本地伪造完整 ID
+      
+      
       const revokable = /^[0-9a-f]{32}$/i.test(shown) || /^[0-9a-f]{12}…$/i.test(shown);
       const agent = t.agentOnline
         ? `<span class="pill ok">${_t('card.online')}</span>`
@@ -2475,14 +2494,14 @@ $('#tnTable').addEventListener('click', (ev) => {
     .then((j) => { if (j && j.tunnels) { TN = j.tunnels; renderTunnel(); } toast(_t('tn.toastRevoked')); })
     .catch((e) => toast(e.message, true));
 });
-/* ── ACME 自动证书：向 Let's Encrypt / Google 申请并续期 TLS 证书 ── */
+
 let AC = null, acDirty = false, acBusy = false, acSessionCred = null;
-/* tlsDirty：用户手动改过 TLS 模式下拉后置真，避免 5 秒轮询把用户的选择覆盖回服务端值。
- * 'use strict' 下漏声明会让 #tlsMode 的 change 处理器第一行就抛 ReferenceError（整个 ACME 区块失效）。 */
+
+
 let tlsDirty = false;
 function acmeVisible() { return !!$('#tlsMode') && $('#tlsMode').value === 'acme'; }
-/* R179：手机端口独立证书。mcDirty 与 tlsDirty 同理——用户正在编辑时不要被 5 秒轮询覆盖。
- * 状态行必须显示"是否真的生效"，回落主证书时不能静默（否则手机 wss 静默失败无从排查）。 */
+
+
 let mcDirty = false;
 ['tlsMobileCert', 'tlsMobileKey'].forEach((id) => {
   const el = $('#' + id);
@@ -2505,7 +2524,7 @@ async function loadMobileCert() {
           ? _t('tls.mobileHintFallback').replace('{e}', String(m.error || 'unknown'))
           : _t('tls.mobileHintNone'));
     }
-  } catch { /* 轮询失败不影响其它区块 */ }
+  } catch {  }
 }
 function syncAcmeProviderFields() {
   const dns = $('#acChallenge').value === 'dns-01';
@@ -2530,7 +2549,7 @@ function acCredFromInputs() {
   if (prov === 'cloudflare') return { apiToken: $('#acCfApiToken').value.trim() };
   return { url: $('#acWhUrl').value.trim(), token: $('#acWhToken').value.trim(), method: $('#acWhMethod').value, domain: $('#acWhDomain').value.trim() };
 }
-/** 凭据只回显掩码：前 4 位 + **** + 后 4 位；太短就全掩。 */
+
 function acMask(v) {
   const s = String(v || '');
   if (!s) return '';
@@ -2680,7 +2699,7 @@ async function saveUpdPrefs() {
     toast('更新设置已保存');
   } catch (e) { toast(e.message, true); }
 }
-/* ── 扩网 / 被扩网 ─────────────────────────────────────────────────── */
+
 function exCards(side) {
   const t = side.total || {};
   return [
@@ -2691,7 +2710,7 @@ function exCards(side) {
   ].map(([k, v, s]) => `<div class="card"><div class="k">${k}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join('');
 }
 function exTotalsTable(side) {
-  // 每列都有图例说明（见 useLegend），数字带自适应单位与悬停精确值。
+  
   const row = (k, b) => `<tr><td>${k}</td>`
     + `<td class="num" title="请求 ${exCount(b.requests)} 次">${cnt(b.requests)}</td>`
     + `<td class="num" title="流量 ${exBytes(b.bytes)}">${fmtBytes(b.bytes)}</td>`
@@ -2702,9 +2721,9 @@ function exTotalsTable(side) {
   return `<tr><th>${_t('tbl.range')}</th><th>${_t('tbl.requests')}</th><th>${_t('tbl.bytes')}</th><th>${_t('tbl.success')}</th><th>${_t('tbl.rejected')}</th><th>${_t('tbl.offline')}</th><th>${_t('tbl.result')}</th></tr>`
     + row(_t('tbl.today'), side.today) + row(_t('tbl.month'), side.month) + row(_t('tbl.total'), side.total);
 }
-/** 用量汇总图例：把每一列的算法与单位写清楚（不再只有悬停标题）。
- *  ★必须用字面量键调用：多语言门禁会扫描源码文本（含注释），
- *  注释里也不要出现「下划线t + 括号 + 字符串」的形态，否则会被当成真实调用点。 */
+
+
+
 function useLegend(kind) {
   if (kind === 'relay') {
     return `<div class="legend"><span><b>${_t('lg.hint')}</b></span>`
@@ -2718,8 +2737,8 @@ function useLegend(kind) {
     + `<span>${_t('lg.success')}</span><span>${_t('lg.rejected')}</span><span>${_t('lg.offline')}</span>`
     + `<span>${_t('lg.result')}</span><span>${_t('lg.autoUnit')}</span></div>`;
 }
-/* 长列表懒加载：先渲染一批，滚到底再追加，避免上千行一次性建 DOM 卡死页面。
-   滚动监听挂在 .tablewrap 上；每次重渲染先把上一次的监听摘掉，避免叠加。 */
+
+
 const LAZY_CHUNK = 120;
 function renderLazyTable(tableEl, headerHtml, rowHtmlList, emptyHtml) {
   if (!tableEl) return;
@@ -2785,7 +2804,7 @@ function renderExpand() {
       return `<tr><td>${esc(p.name)}<div class="cell-sub">${esc(p.host)}:${p.port || '—'} · ${p.addrFrom === 'credential' ? _t('st.addrFromCred') : _t('st.manual')}</div></td>` +
         `<td>${tlsTag(p)}<div class="cell-sub">${p.tls && p.tls.fingerprint ? clipFull(p.tls.fingerprint, 16) : '—'}</div><div class="cell-sub">${p.identityPub ? (p.builtin ? '身份已固定（内置自动）' : '身份已固定') : (p.builtin ? '身份待自动固定' : '身份未固定（点「识别指纹」）')}</div></td>` +
         `<td>${p.enabled ? _t('card.enabled') : _t('card.disabled')}</td>` +
-        `<td>${exPeerUsage(st)}</td><td>${num(st.month.requests)} 次<div class="cell-sub">${fmtBytes(st.month.bytes)}</div></td><td>${num(st.total.requests)} 次<div class="cell-sub">${fmtBytes(st.total.bytes)}</div></td>` +
+        `<td class="num">${exPeerUsage(st)}</td><td class="num" title="请求 ${exCount(st.month.requests)} 次">${cnt(st.month.requests)} 次<div class="cell-sub" title="流量 ${exBytes(st.month.bytes)}">${fmtBytes(st.month.bytes)}</div></td><td class="num" title="请求 ${exCount(st.total.requests)} 次">${cnt(st.total.requests)} 次<div class="cell-sub" title="流量 ${exBytes(st.total.bytes)}">${fmtBytes(st.total.bytes)}</div></td>` +
         `<td class="num">${num(ok)} / ${num(fail)}</td><td class="muted">${esc(st.lastResult || '—')}</td>` +
         `<td class="muted">${p.lastTest ? (p.lastTestOk ? '通 ' : '不通 ') + fmtTime(p.lastTest) : '—'}</td>` +
         `<td><div class="toolbar" style="margin:0"><button class="sm" data-ex-act="test" data-id="${esc(p.id)}">测试</button>` +
@@ -2835,9 +2854,9 @@ function renderExpand() {
   $('#exInState').textContent = inb.configured
     ? `已配置 ${num(inb.count || creds.length)} 条 · 有效 ${num(creds.filter((c) => !c.disabled).length)} 条`
     : '尚未生成（别人无法连接）';
-  $('#exAddrHint').innerHTML = ''; // R135k：说明文字移入帮助文档与气泡（生成区按钮 title 已含要点）
+  $('#exAddrHint').innerHTML = ''; 
 }
-/* ── DHT 组网 ─────────────────────────────────────────────────────── */
+
 function renderDht() {
   if (!D) return;
   const d = D;
@@ -2853,7 +2872,7 @@ function renderDht() {
   ].map(([k, v, s, h]) => `<div class="card"><div class="k">${k}</div><div class="v">${h ? v : esc(v)}</div><div class="s">${esc(s)}</div></div>`).join('');
   const addrs = d.addresses || [];
   const portStates = new Map((P && P.items || []).map((it) => [it.port, it]));
-  // R135h：不再在渲染时清空输入框（5 秒轮询会把用户正在输入的内容清掉）；添加成功后由 dhtAdvNow/dhtAnchorAdd 清空
+  
   $('#dhtAdvList').innerHTML = '<div class="tablewrap"><table>' +
     '<tr><th>' + _t('tbl.address') + '</th><th>' + _t('tbl.type') + '</th><th>' + _t('tbl.status') + '</th><th>端口监听</th><th>' + _t('tbl.actions') + '</th></tr>' +
     (addrs.map((a) => {
@@ -2870,7 +2889,7 @@ function renderDht() {
       const portBtn = a.manual && ps && ps.status !== 'listening'
         ? `<button class="sm" data-dht-enable-port="${a.port}">启用端口</button>`
         : '';
-      // R135n/q：引导地址 = 该行 host × 本机 UDP 端口（投递走 TCP 业务端口，引导走 UDP——发现即引导；复制给别人填「手动锚点」）
+      
       const udpPorts = (d.config && d.config.udpPorts || []).filter((p) => !((d.config.pausedUdpPorts || []).includes(p)));
       const guide = udpPorts.length
         ? `引导：<code>${esc(a.host)}:${udpPorts.join(' / ')}</code> <button class="sm" data-copy-guide="${esc(a.host)}|${udpPorts.join(',')}" title="复制引导地址（把此地址告诉其他 FWArmy，对方在「手动锚点」添加即可引导到本机）">复制</button>`
@@ -2900,13 +2919,13 @@ function renderDht() {
     `<tr><td colspan="4" class="empty">还没有对端。配置锚点后本机会引导入网；无锚点时只监听、等待被引导。</td></tr>`);
   $('#dhtHint').textContent = d.lastError
     ? '最近错误：' + d.lastError
-    : ''; // R135k：静态说明移入帮助文档与气泡（DHT 标题/按钮 title 已含要点）
+    : ''; 
   $('#dhtMsg').textContent = '';
 }
 async function loadDht() {
   try {
     D = await api('/api/admin/dht');
-    try { P = await api('/api/admin/ports'); } catch { /* 端口视图失败不阻塞 DHT 页 */ }
+    try { P = await api('/api/admin/ports'); } catch {  }
     renderDht();
   } catch (e) { toast('DHT 状态读取失败：' + e.message, true); }
 }
@@ -2920,7 +2939,7 @@ async function dhtAdvNow() {
     list.push(v);
     const j = await api('/api/admin/dht-config', { addresses: list });
     D = j.dht; renderDht();
-    $('#dhtAdvNew').value = ''; // R135h：添加成功后才清空输入框
+    $('#dhtAdvNew').value = ''; 
     toast('对外地址已添加，等待验证');
   } catch (e) { toast(e.message, true); }
 }
@@ -2979,9 +2998,9 @@ async function addExpandPeer() {
     await loadExpand();
   } catch (e) { msg.textContent = ''; toast(e.message, true); }
 }
-// R135p：F中继生成接入凭据——弹窗填写（名称/域名IP/端口/限额/有效期），与中继凭据一致（无附加内容设置）
+
 function openInGenModal() {
-  // R135r：默认名称（可直接生成，与中继凭据一致）
+  
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   $('#inGName').value = `接入-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
@@ -3037,8 +3056,8 @@ async function saveInGen() {
     if (tok) tok.textContent = r.token || '';
     const warn = $('#exInPortWarn');
     const lpNow = (E && E.listeningPorts || []).map(Number);
-    if (warn) { // R140：元素缺失时跳过警告渲染，不崩页面
-      if (!lpNow.includes(chosen)) { // R135h：仅当所选端口不在本机监听集合时才警告（之前误用 E.port=主端口 导致 58588 永远误报）
+    if (warn) { 
+      if (!lpNow.includes(chosen)) { 
         warn.hidden = false;
         warn.innerHTML = `⚠ 端口 <code>${esc(chosen)}</code> 不在本机监听端口集合（${esc(lpNow.join('、') || '无')}，可能被占用）。对方连 ${chosen} 连不到本机——此凭据已被强制禁止。请在<a href="#" data-goto="ports">端口</a>页启用该端口（被占可强制启用）或改用已监听端口重新生成。`;
       } else {
@@ -3127,7 +3146,7 @@ function openCredModal(c) {
   if (c) {
     $('#fName').value = c.name;
   } else {
-    // R135h：默认名称，可直接保存生成（避免「请填写名称」卡住快速生成流程）
+    
     const now = new Date();
     const pad = (n) => String(n).padStart(2, '0');
     $('#fName').value = `中继-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
@@ -3181,7 +3200,7 @@ async function saveCred() {
       port = Number(portRaw);
       if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('端点端口必须是 1–65535 的整数（不填默认 59599）');
     }
-    // R135g/o：附加内容配置（模式 + 权重表）；中文标点/全角数字自动转半角；非法输入明确报错
+    
     const addMode = $('#fAddition').value || 'off';
     const half = (s) => String(s || '').replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[：]/g, ':').replace(/[，；]/g, ',');
     const weightsRaw = half($('#fAddWeights').value.trim());
@@ -3213,15 +3232,15 @@ async function saveCred() {
     }
   } catch (e) { toast(e.message, true); }
 }
-/* ── R135g 附加内容（会话提示消息）：内容库 + 审计检查点 ── */
+
 let ADD = null;
-/** UTF-8 字节安全截断（不切半个多字节字符），与后端 truncateUtf8Bytes 一致。 */
+
 function truncateBytes(s, max) {
   const u8 = new TextEncoder().encode(s);
   if (u8.length <= max) return s;
   return new TextDecoder('utf-8').decode(u8.subarray(0, max)).replace(/[\uFFFD]+$/, '');
 }
-/** 附加内容输入实时强制：每行字节数 > 上限立即截断（光标跟随行尾），计数同步显示。 */
+
 function clampAdditionLines() {
   const ta = $('#addTexts');
   const v = ta.value;
@@ -3249,7 +3268,7 @@ function clampAdditionLines() {
   $('#addCount').textContent = _t('add.count').replace('{a}', texts.length).replace('{b}', (ADD && ADD.max) || 1000).replace('{c}', max) + (cutAny ? (LANG === 'en-US' ? ' · overlong lines truncated' : ' · 超长行已截断') : '');
   $('#addCount').style.color = cutAny ? 'var(--warn)' : '';
 }
-$('#addTexts').addEventListener('input', clampAdditionLines); // R135v：输入即截断，超长无法继续输入
+$('#addTexts').addEventListener('input', clampAdditionLines); 
 async function loadAddition() {
   try {
     ADD = await api('/api/admin/addition-config');
@@ -3275,10 +3294,10 @@ async function refreshAdditionAudit() {
     });
     const rb = $('#addAuditRefresh');
     if (rb) rb.addEventListener('click', () => void refreshAdditionAudit());
-  } catch (e) { /* 审计状态读取失败不打扰 */ }
+  } catch (e) {  }
 }
 $('#addSave').addEventListener('click', async () => {
-  clampAdditionLines(); // R135v：保存前再截断兜底（粘贴/程序输入也强制 ≤120 字节）
+  clampAdditionLines(); 
   const lines = $('#addTexts').value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
   try {
     const j = await api('/api/admin/addition-config', { texts: lines });
@@ -3346,7 +3365,7 @@ function showFull(title, val, desc) {
   $('#fullModalVal').textContent = fullModalVal;
   $('#fullModal').classList.add('open');
 }
-/** 截断显示：悬停 title 看完整；点击弹窗查看并复制。返回 HTML 片段（内部已转义）。 */
+
 function clipFull(val, n) {
   if (!val) return '—';
   const s = String(val);
@@ -3365,7 +3384,7 @@ async function copyText(s) {
 
 $$('.tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 $$('[data-close]').forEach((b) => b.addEventListener('click', () => { $('#' + b.dataset.close).classList.remove('open'); }));
-// R149：输入即限制——端口类输入框只允许数字；host 类输入框剔除空格/斜杠/问号/井号（冒号留给 IPv6，提交时校验）
+
 const digitsOnly = (el) => { el.addEventListener('input', () => { const v = el.value.replace(/[^0-9]/g, ''); if (v !== el.value) el.value = v; }); };
 const hostFilter = (el) => { el.addEventListener('input', () => { const v = el.value.replace(/[\s/?#]/g, ''); if (v !== el.value) el.value = v; }); };
 ['fPort', 'inGPort', 'inFPort', 'exPort', 'inGRate', 'inGByteRate', 'inGDailyReq', 'inGDaily', 'inGMonthlyReq', 'inGMonthly', 'inGTotalReq', 'inGTotal', 'inGYearly', 'inGDays', 'fRate', 'fByteRate', 'fDailyReq', 'fDaily', 'fMonthlyReq', 'fMonthly', 'fTotalReq', 'fTotal', 'fYearly', 'inFRate', 'inFByteRate', 'inFDailyReq', 'inFDaily', 'inFMonthlyReq', 'inFMonthly', 'inFTotalReq', 'inFTotal', 'inFYearly', 'inFDays'].forEach((id) => { const el = $('#' + id); if (el) digitsOnly(el); });
@@ -3373,7 +3392,7 @@ const hostFilter = (el) => { el.addEventListener('input', () => { const v = el.v
 $('#fullModalCopy').addEventListener('click', () => copyText(fullModalVal));
 $('#newCred').addEventListener('click', () => openCredModal(null));
 $('#refreshCreds').addEventListener('click', refresh);
-// R153：一键导出配置包（.nm）
+
 $('#exportCfg').addEventListener('click', async () => {
   try {
     const r = await api('/api/admin/export-config');
@@ -3388,7 +3407,7 @@ $('#exportCfg').addEventListener('click', async () => {
     toast('配置包已导出（fwarmy-config.nm）：凭证/限额/扩网/附加内容/全局/安全表；不含 TLS 私钥');
   } catch (e) { toast('导出失败：' + e.message, true); }
 });
-// R153：导入配置包（.nm）并替换
+
 $('#importCfg').addEventListener('click', async () => {
   try {
     const inp = document.createElement('input');
@@ -3489,9 +3508,9 @@ $('#secClear').addEventListener('click', async () => {
   try { await api('/api/admin/security-clear-blacklist', { confirm: true }); toast('黑名单已清空'); blOffset = 0; await loadBlacklist(); await refresh(); }
   catch (e) { toast(e.message, true); }
 });
-/* ── 黑名单逐条撤销 / 按来源批量清理（R177j）──
- * 起因：自动化验收会在实例留下大量同一来源的 already-seen 条目，
- * 原先只有"清空全部"，管理员无法只撤掉测试残留而保留真实防护记录。 */
+
+
+
 let BL = null, blOffset = 0;
 const BL_LIMIT = 50;
 async function loadBlacklist() {
@@ -3555,7 +3574,7 @@ $('#dhtAdvList').addEventListener('click', async (ev) => {
   const copyG = ev.target.closest('button[data-copy-guide]');
   if (!tgl && !del && !enp && !edit && !autoTgl && !copyG) return;
   if (!D) return;
-  if (copyG) { // R135r：复制引导地址（host × UDP 端口），给别人填「手动锚点」
+  if (copyG) { 
     const [h, ports] = copyG.dataset.copyGuide.split('|');
     const text = ports.split(',').map((pt) => `${h}:${pt}`).join('\n');
     try { await navigator.clipboard.writeText(text); toast(_t('toast.copiedGuide') + text.split('\n').join(' / ')); }
@@ -3576,7 +3595,7 @@ $('#dhtAdvList').addEventListener('click', async (ev) => {
       return;
     }
     if (autoTgl) {
-      // R135：自动兜底只能暂停/恢复（不可修改/删除）；全部暂停需先有其它生效地址（服务端校验）
+      
       const key = autoTgl.dataset.dhtTglAuto;
       const cur = (D.config && D.config.pausedAuto) || [];
       const paused = cur.includes(key);
@@ -3621,7 +3640,7 @@ $('#dhtAnchorAdd').addEventListener('click', async () => {
     list.push(v);
     const j = await api('/api/admin/dht-config', { anchors: list });
     D = j.dht; renderDht();
-    $('#dhtAnchorNew').value = ''; // R135h：添加成功后才清空输入框
+    $('#dhtAnchorNew').value = ''; 
     toast(_t('toast.anchorAdded'));
   } catch (e) { toast(e.message, true); }
 });
@@ -3663,7 +3682,7 @@ $('#updInstall').addEventListener('click', async () => {
   b.disabled = true;
   const um = document.getElementById('updMsg');
   if (um) um.textContent = '开始下载并校验…';
-  // R158：进度条——安装请求异步发起，轮询 /api/admin/update 渲染服务端进度
+  
   const wrap = document.getElementById('updProgressWrap');
   const bar = document.getElementById('updBar');
   const phase = document.getElementById('updPhase');
@@ -3678,7 +3697,7 @@ $('#updInstall').addEventListener('click', async () => {
   };
   const installP = api('/api/admin/update-install', { force: U.queue > 0 });
   const progressTimer = setInterval(async () => {
-    try { const u = await api('/api/admin/update'); renderPr(u.progress); } catch { /* 服务重启中 */ }
+    try { const u = await api('/api/admin/update'); renderPr(u.progress); } catch {  }
   }, 800);
   try {
     await installP;
@@ -3695,7 +3714,7 @@ $('#updInstall').addEventListener('click', async () => {
           toast(_t('toast.updatedTitle'));
           return;
         }
-      } catch { /* 等重启 */ }
+      } catch {  }
     }
     toast(_t('toast.waitTimeout'), true);
   } catch (e) {
@@ -3707,7 +3726,7 @@ $('#updInstall').addEventListener('click', async () => {
     else toast(_t('toast.updateFailed') + m, true);
     b.disabled = false;
     const um2 = document.getElementById('updMsg');
-    // R153b：失败原因显示在「检测更新」右侧（含网络诊断提示）
+    
     if (um2) {
       const why = /fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network/i.test(m)
         ? '（网络问题：检查本机能否访问 GitHub / Gitee 及其下载 CDN，防火墙/代理是否拦截）'
@@ -3729,9 +3748,9 @@ $('#firstRunAck').addEventListener('click', async () => {
 });
 $('#copyToken').addEventListener('click', () => copyText($('#newToken').textContent));
 $('#pip').addEventListener('click', () => refreshPublicIp(true));
-// R135p：生成入口已改为弹窗（无页面输入框）
-/* ── 电源按钮（R132：单按钮 正在运行/已停止；停止=关进程+关控制台窗口；启动=重开带控制台窗口的进程）── */
-let powerBtnState = 'unknown'; // 'running' | 'stopped'
+
+
+let powerBtnState = 'unknown'; 
 function setPowerStopped() {
   const pb = $('#powerBtn');
   if (!pb) return;
@@ -3747,7 +3766,7 @@ $('#powerBtn').addEventListener('click', async () => {
     if (!confirm('确定停止服务器？将关闭后台进程和控制台窗口，所有客户端都会断开。')) return;
     pb.disabled = true;
     pb.textContent = '正在停止…';
-    try { await fetch('/api/admin/shutdown', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); } catch { /* 进程先退也正常 */ }
+    try { await fetch('/api/admin/shutdown', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); } catch {  }
     await new Promise((r) => setTimeout(r, 800));
     S = null;
     $('#pills').innerHTML = '<span class="pill bad">已停止</span>';
@@ -3759,7 +3778,7 @@ $('#powerBtn').addEventListener('click', async () => {
     try {
       const r = await fetch('/api/health', { signal: AbortSignal.timeout(2000) });
       if (r.ok) { toast('服务器已在运行'); pb.disabled = false; await refresh(); return; }
-    } catch { /* 确认未运行 */ }
+    } catch {  }
     pb.disabled = false;
     setPowerStopped();
     toast('请双击 FWArmy.exe（或 fwarmy-console.bat）以控制台窗口重新启动', true);
@@ -3797,8 +3816,8 @@ $('#delModal').addEventListener('click', (ev) => { if (ev.target === $('#delModa
 $('#credModal').addEventListener('click', (ev) => { if (ev.target === $('#credModal')) $('#credModal').classList.remove('open'); });
 $('#tokenModal').addEventListener('click', (ev) => { if (ev.target === $('#tokenModal')) $('#tokenModal').classList.remove('open'); });
 
-if (!STATIC_MODE) { refresh().then(loadFirstRun); loadAddition(); } // R135m：静态预览模式跳过（演示数据已由 loadDemoView 填充）
+if (!STATIC_MODE) { refresh().then(loadFirstRun); loadAddition(); } 
 if (!STATIC_MODE) setInterval(() => { refresh(); if (activeTab === 'logs') loadLogs(); if (activeTab === 'expand' || activeTab === 'frelay') loadExpand(); if (activeTab === 'tunnel') loadTunnels(); if (activeTab === 'overview') { loadAcme(); loadMobileCert(); } if (activeTab === 'dht') loadDht(); if (activeTab === 'ports') loadPorts(); if (activeTab === 'update') loadUpdate(); }, 5000);
-if (STATIC_MODE) loadDemoView(); // 静态预览：填充演示数据（所有 let 声明之后执行）
+if (STATIC_MODE) loadDemoView(); 
 </script>
 </html>

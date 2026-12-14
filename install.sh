@@ -1,18 +1,7 @@
 #!/bin/sh
-# FWArmy 无证书安装器（macOS / Linux）
-#
-#   curl -fsSL https://github.com/Pondsi/FWArmy/releases/download/v0.8.43/install.sh | sh
-#
-# 做四件事：下载本平台单文件、校验 SHA256、装到用户目录、生成可双击入口。
-# 不请求管理员权限，不启动服务，不覆盖已有的 data/（凭据/统计/日志）。
-#
-# 可用环境变量：
-#   FWARMY_VERSION  指定版本（默认 0.8.43）
-#   FWARMY_HOME     指定安装目录
-#   FWARMY_BASE     指定下载源（默认 GitHub Release；本地测试可传目录）
 set -eu
 
-VERSION="${FWARMY_VERSION:-0.8.43}"
+VERSION="${FWARMY_VERSION:-0.8.44}"
 REPO="${FWARMY_REPO:-Pondsi/FWArmy}"
 BASE="${FWARMY_BASE:-https://github.com/$REPO/releases/download/v$VERSION}"
 
@@ -23,7 +12,6 @@ ARCH=$(uname -m 2>/dev/null || echo unknown)
 case "$OS" in
   Darwin)
     case "$ARCH" in
-      # 不再提供 macos-arm64 原生包：Apple Silicon 用 x64 包经 Rosetta 2 运行。
       arm64) PLATFORM=macos-x64; echo "提示：Apple Silicon 将安装 x64 版本，经 Rosetta 2 运行（首次可能提示安装 Rosetta）。" ;;
       x86_64) PLATFORM=macos-x64 ;;
       *) fail "不支持的 macOS 架构：$ARCH（macOS 统一提供 x64 包，Apple Silicon 经 Rosetta 2 运行）" ;;
@@ -96,7 +84,6 @@ for f in "$INSTALL_DIR"/*.sh "$INSTALL_DIR"/*.command; do
 done
 
 if [ "$OS" = "Darwin" ]; then
-  # 用 curl 安装本来就没有 quarantine；这里只处理用户先浏览器下载再运行安装器的情况。
   xattr -dr com.apple.quarantine "$INSTALL_DIR" 2>/dev/null || true
 else
   mkdir -p "$HOME/.local/bin"
@@ -117,8 +104,6 @@ EOF
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
 fi
 
-# R187：首次执行可能被系统策略/实时扫描拦下，而此时安装其实已成功 ⇒ 重试后再判定，
-# 避免把成功安装误报为失败（与 install.ps1 同一口径）。
 smoke_ok=0
 smoke_try=1
 while [ "$smoke_try" -le 4 ]; do

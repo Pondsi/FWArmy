@@ -5,6 +5,5 @@ node_modules/
 *.log
 sea-prep.blob
 
-# 测试临时文件
 .tmp-*
 out/

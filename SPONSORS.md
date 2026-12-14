@@ -28,18 +28,6 @@ donate, you always have full use of everything in these projects. A donation is 
 
 ## Ways to donate · 赞助方式
 
-### WeChat Pay · 微信支付
-
-Scan the QR code below.
-
-<img src="sponsors/wxd.png" width="240" alt="WeChat Pay QR code (微信支付收款码)">
-
-### Alipay · 支付宝
-
-Scan the QR code below.
-
-<img src="sponsors/zfbd.png" width="240" alt="Alipay QR code (支付宝收款码)">
-
 ### PayPal
 
 Donate through PayPal · 通过 PayPal 赞助：

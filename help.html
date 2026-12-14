@@ -125,7 +125,7 @@
   <ul>
     <li><b>检测更新报「读取更新状态失败」</b>：多为页面/程序版本不匹配，升级最新版。</li>
     <li><b>托盘图标不显示</b>：需交互桌面会话（RDP 登录）+ 不带 --no-tray；看任务栏「^」展开。</li>
-    <li><b>双击 exe 弹控制台</b>：旧版本（≤0.7.6）是控制台子系统，升级 0.7.10+。</li>
+    <li><b>双击 exe 弹控制台</b>：当前发布版是 GUI 子系统，不会弹控制台；若仍弹出，说明用的不是当前发布版，请升级到最新版。</li>
     <li><b>DHT contacts 为 0</b>：锚点 UDP 443/62666 需公网可达（云安全组 + 防火墙 UDP 放行）。</li>
   </ul>
 </section>
@@ -137,7 +137,7 @@
     <li><b>启动</b>：双击 <code>FWArmy.exe</code>（单文件）或 <code>node server.mjs --port=8787 --data=&lt;数据目录&gt;</code>（源码）。</li>
     <li><b>停止</b>：管理页右上角「正在运行」按钮，或命令行 <code>node ctl.mjs stop</code>（挂死加 <code>--force</code>）。</li>
     <li><b>数据目录</b>：config.json（配置）、credentials.json（中继凭据 sha256）、expand.json（被扩网凭据）、addition-audit.log（附加内容审计链）、tls/（自签证书）、server.log（日志）。</li>
-    <li><b>数据目录的自我维护</b>：<code>addition-audit.log</code> 超过 20 万行时<b>真正截断</b>并写入新的链根（<code>gen</code>）行——此前只追加不截断，文件无限增长且每次启动整读；<b>已删除凭据的统计保留 400 天后整体丢弃</b>（与日粒度统计桶一致，避免 <code>stats.json</code> 只增不减）；<code>/api/admin/stats</code> 新增 <code>logging</code> 字段（<code>dropped</code> 累计未写入行数、<code>streamOpen</code> 日志流是否打开）——日志流因磁盘满／句柄失效出错后现在会<b>自动重开</b>（5 秒内最多重试一次），不再一次写错误就永久停写。</li>
+    <li><b>数据目录的自我维护</b>：<code>addition-audit.log</code> 超过 20 万行时<b>真正截断</b>并写入新的链根（<code>gen</code>）行，避免文件无限增长、每次启动整读；<b>已删除凭据的统计保留 400 天后整体丢弃</b>（与日粒度统计桶一致，避免 <code>stats.json</code> 只增不减）；<code>/api/admin/stats</code> 暴露 <code>logging</code> 字段（<code>dropped</code> 累计未写入行数、<code>streamOpen</code> 日志流是否打开）——日志流因磁盘满／句柄失效出错后会<b>自动重开</b>（5 秒内最多重试一次），不会一次写错误就永久停写。</li>
     <li><b>管理页安全</b>：只接受本机回环访问（127.0.0.1 / ::1），拒绝跨站请求。远程管理请用 SSH 隧道（见 FAQ）。</li>
   </ul>
   <div class="warn-box">管理入口端口（默认 8787）不可暂停/删除，只能在「端口」页更改；改后下次访问用新端口，旧端口继续作为普通业务端口监听。</div>
@@ -156,9 +156,9 @@
   <ul>
     <li>每行凭据显示：名称 / 标识（明文末尾 5 位，可对账）/ 限额 / 今日/本月/累计用量 / 峰值 / 最近使用。名称必须唯一（重名被拒）；可编辑、停用、删除（删除需输入名称确认）。</li>
     <li>限额语义：次数 = 有效凭据的业务请求（含拒绝/失败）；流量 = 实际入队与取走的信封字节之和。重启清空分钟窗口，不清累计额度。</li>
-    <li><b>每分钟次数上限 10000</b>（全局与单凭据一致）。<b>升级提示</b>：把上限设成超过 <b>10000</b> 的旧值，加载时会被判为非法并<b>回落到全局默认值</b>（不是夹到 10000），请按需重新设置。</li>
+    <li><b>每分钟次数上限 10000</b>（全局与单凭据一致）。超过 <b>10000</b> 的配置值在加载时会被判为非法并<b>回落到全局默认值</b>（不是夹到 10000），请按需重新设置。</li>
     <li><b>在线表硬上限 100000 条</b>：在线表只按「10 分钟空闲」清理，正常情况下远达不到上限；但注册新来源时若表已满，会<b>淘汰最久未见的那条</b>而不是无界增长（否则可被用来撑大内存）。管理统计接口暴露 <code>presence.entries</code>／<code>presence.max</code>／<code>presence.evicted</code>，触顶淘汰会记 WARN 日志。</li>
-    <li><b>内置公用凭据额外按来源 IP 限速</b>：公用凭据是全网共享预算且管理页明文可见，单个来源可以把它打满、让所有合法客户端 429。现在公用凭据先过一道 per-IP 令牌桶（每 IP 为该凭据预算的一半，突发容量同额），超限回 <code>429</code> 并带 <code>Retry-After</code>／<code>RateLimit-*</code> 响应头。<b>自建凭据不受此限制</b>——同一 NAT 后有多台客户端时请自建凭据。</li>
+    <li><b>内置公用凭据额外按来源 IP 限速</b>：公用凭据是全网共享预算且管理页明文可见，单个来源可以把它打满、让所有合法客户端 429。公用凭据先过一道 per-IP 令牌桶（每 IP 为该凭据预算的一半，突发容量同额），超限回 <code>429</code> 并带 <code>Retry-After</code>／<code>RateLimit-*</code> 响应头。<b>自建凭据不受此限制</b>——同一 NAT 后有多台客户端时请自建凭据。</li>
     <li><b>凭据端口</b>（填了端点时）：不在端口列表会自动添加并监听；被占用则端口页显示异常，可强制启用或改用其他端口。</li>
     <li>自创凭据明文只显示一次（服务器只存 sha256），之后列表里<b>无法再查看明文</b>（只有标识可对账）。</li>
   </ul>
@@ -183,13 +183,13 @@
   <h2>F中继（别人连接本站）</h2>
   <p>别的 FWArmy 投递失败时，用你生成的「被扩网凭据」把消息转给你，由你尝试投递。每个实例可生成多条，可单独管理/停用/删除。</p>
   <ul>
-    <li>生成时填写的域名/IP（默认 = 探测到的公网 IP）和端口（默认 58588）保存在<b>凭据条目</b>（展示与端口管理用）；<b>新版凭证本身不再包含地址</b>（R149：地址可能变化，避免「凭据有效但地址失效」的矛盾）——把「凭据 + 你的域名/IP + 端口」一起发给对方，对方在「扩网」页填写地址；旧版 fwnexp_v2_ 凭证（内嵌地址）仍可只填「名称 + 凭证」。</li>
+    <li>生成时填写的域名/IP（默认 = 探测到的公网 IP）和端口（默认 58588）保存在<b>凭据条目</b>（展示与端口管理用）；<b>新版凭证本身不含地址</b>（地址可能变化，避免「凭据有效但地址失效」的矛盾）——把「凭据 + 你的域名/IP + 端口」一起发给对方，对方在「扩网」页填写地址；旧版 fwnexp_v2_ 凭证（内嵌地址）仍可只填「名称 + 凭证」。</li>
     <li>凭据条目可<b>事后修改域名/IP 与端口</b>（管理弹窗），不影响已发凭据有效性；对方地址写错了只需在对方扩网页改地址。</li>
-    <li><b>凭据端口不在监听集合时自动添加并监听</b>（R142 起）；若被占用（端口页红色「异常」）需在端口页强制启用或改用已监听端口。</li>
+    <li><b>凭据端口不在监听集合时自动添加并监听</b>；若被占用（端口页红色「异常」）需在端口页强制启用或改用已监听端口。</li>
     <li>F中继收到的消息<b>不允许添加附加内容</b>；且必须已带附加内容或密封标记，否则丢弃（防旧版本/被改造的上游站）。</li>
     <li>「F中继」页表格 = 别人交给我投递的统计（次数/字节/成功/失败/最近结果）。</li>
   </ul>
-  <div class="warn-box">「⚠ 端口 58588 不在本机监听端口集合」= 生成凭据时 58588 未在监听（被占用没起来 / 被暂停 / 被删除）。处理：端口页启用 58588，或改用已监听的端口生成；R142 起生成时也会自动添加该端口并尝试监听。</div>
+  <div class="warn-box">「⚠ 端口 58588 不在本机监听端口集合」= 生成凭据时 58588 未在监听（被占用没起来 / 被暂停 / 被删除）。处理：端口页启用 58588，或改用已监听的端口生成；生成时也会自动添加该端口并尝试监听。</div>
 </section>
 
 <section id="expand">
@@ -225,22 +225,23 @@
   </ul>
   <h3>PQ 公钥绑定与信封版本计数</h3>
   <ul>
-    <li><b>★PQ 公钥绑定走与 <code>boxSig</code> 完全同构的路径</b>（本版新增）：<code>POST /api/register</code> 接受 <code>kemPub</code>（base64url，解码后 1184B）、<code>dsaPub</code>（1952B）、<code>pqBindSig</code>（<b>did 私钥的 Ed25519 签名</b>，标准 base64 64B，规范串 <code>warmy-pqbind|v1|did|kemPub|dsaPub</code>）。中继<b>入口验一次</b>、原样存储，<code>GET /api/lookup</code> <b>逐字节原样回传、绝不重签</b>，缺失回空串。<b>入口验签是入口卫生，不是安全保证</b>——恶意中继可在 lookup 时撒谎，<b>客户端必须自验</b>。</li>
+    <li><b>★PQ 公钥绑定走与 <code>boxSig</code> 完全同构的路径</b>：<code>POST /api/register</code> 接受 <code>kemPub</code>（base64url，解码后 1184B）、<code>dsaPub</code>（1952B）、<code>pqBindSig</code>（<b>did 私钥的 Ed25519 签名</b>，标准 base64 64B，规范串 <code>warmy-pqbind|v1|did|kemPub|dsaPub</code>）。中继<b>入口验一次</b>、原样存储，<code>GET /api/lookup</code> <b>逐字节原样回传、绝不重签</b>，缺失回空串。<b>入口验签是入口卫生，不是安全保证</b>——恶意中继可在 lookup 时撒谎，<b>客户端必须自验</b>。</li>
     <li><b>结构判定先于验签</b>：三字段是<b>一个整体</b>，任何非空真子集一律拒；长度与编码精确校验（解码后回编码逐字比对），避免「报文被截断」被报成密码学失败。拒绝一律 <b>400 <code>bad-pq-bind-sig</code></b>（<b>专用码</b>），诊断里带原因与字段名。<b>为什么要专用码</b>：客户端要能区分「老中继不支持」（<b>200</b>，随后 lookup 三字段为空）与「新中继拒绝了我的签名」（<b>400</b>）；若两者都触发回退，签错会让用户<b>静默失去 PQ 绑定</b>——与隧道层「带一半静默回落」同族。</li>
     <li><b>PQ 载荷独立上限</b>：约 <b>4.3 KB/条</b>（<code>boxSig</code> ≤128 字符，放大约 30 倍），故<b>不复用</b>在线表上限。<code>FWARMY_PQ_REN_MAX</code> 默认 <b>20000</b>（约 86 MB）。超限只按最久未见<b>淘汰 PQ 载荷</b>，<b>保留注册与队列</b>（踢掉注册会打断在线客户端；活跃客户端下次 register 会重新带上）。管理面 <code>/api/admin/stats</code> 的 <code>pqBinding</code> 暴露 <code>carrying/max/evicted</code>。</li>
     <li><b>★信封版本计数是客户端自报，不是中继实测</b>：中继<b>从不为路由解析信封</b>，也没有密钥验证其密码学内容。<code>stats.envVersionClaimed {v1,v2,unparsed}</code> 只读客户端自称的 <code>v</code> 用于统计，<b>绝不影响投递</b>，视图 <code>semantics</code> 如实标注。<b>不得表述为「中继实测的 v2 占比」</b>。老客户端不知道 v2 字段不会误报 ⇒「零 v1」不被掩盖；谎报 v2 只会让 v1 停用<b>提前</b>，而停用仍需<b>双方确认 + 主人放行</b>两道人工闸。</li>
   </ul>
   <h3>管理页可读性</h3>
   <ul>
-    <li><b>★管理页表头与用量可读性（本版修复）</b>：表头此前是<b>裸文本</b>（没有 <code>&lt;th&gt;</code> 包裹）⇒ 浏览器把标签抛出表格、落到表格末尾，<b>数字上方看不到列名</b>。本版把 9 张表的表头改为真正的 <code>&lt;th&gt;</code>，并给三处用量汇总加<b>可见图例</b>（每列怎么算、单位怎么放大）；<b>只有行数随数据变化的列表才限高滚动</b>（固定行数的汇总表保持自然高度）。</li>
+    <li><b>★管理页表头与用量可读性</b>：9 张表的表头是真正的 <code>&lt;th&gt;</code> 单元格（列名位于数字上方、对齐各自列）；三处用量汇总带<b>可见图例</b>（每列怎么算、单位怎么放大）；<b>只有行数随数据变化的列表才限高滚动</b>（固定行数的汇总表保持自然高度）。</li>
+    <li><b>★数字列表头也右对齐</b>：渲染后按列比对——某列正文是数字列，该列表头也右对齐；扩网对端表的今日/本月/累计同属数字列。</li>
     <li><b>数字单位自适应</b>：字节从 <code>B</code> 一路到 <code>QB</code>（累计按 1 GB/s 连续写 1000 年也只有约 31 EB，到 QB 留了十几个数量级余量），计数用「万/亿/万亿」（英文 K/M/B/T）；<b>悬停任意数字可看精确原值</b>。</li>
     <li><b>列表限高 + 滚动 + 懒加载</b>：黑名单、凭据列表、DHT 对端、端口、隧道、扩网对端等<b>行数随数据变化</b>的表格限高 <code>72vh/760px</code> 并支持滚动；DHT 对端表按 120 行分批渲染（滚到底自动追加），数据再多也不会一次性建满 DOM 卡死。固定行数的用量汇总表<b>不限高</b>，保持自然高度。</li>
   </ul>
   <h3>地址解析与 IPv6</h3>
   <ul>
-    <li><b>★出站会在多个 UDP 监听端口之间故障转移</b>（本版修复）：监听 443/62666 本是为了可达性冗余，但此前<b>所有出站 RPC 只走第一个节点</b>。若中间设备把发往该<b>源端口</b>的回包丢弃，整个 DHT 客户端就会全静默（<code>rpcSent == rpcTimeout</code>），而另一个完好的 socket 从不被使用。现在出站按「已证实可达」择节点，失败即换下一个，并记住成功的那个。<b>真机实测</b>：同一台设备源端口 443 收不到任何回包，62666 与临时端口都正常，且防火墙上<b>没有</b>对应拦截规则 ⇒ 丢失发生在设备之外。排查「contacts 为 0 / 发布无回执」时，<b>TCP 通不代表 UDP 通，某个端口通也不代表另一个端口通</b>。</li>
-    <li>域名解析<b>优先 IPv4</b>（A 记录），IPv4 不可达时<b>自动回退 IPv6</b>（R155 起：IPv4 优先，覆盖旧版 IPv6 优先）。</li>
-    <li>配置域名时注意：配了 AAAA 就必须保证服务器有公网 IPv6 且防火墙放行 IPv6 UDP，否则引导走 IPv6 不通（现在会自动回退 IPv4，仅增加一次超时）。</li>
+    <li><b>★出站会在多个 UDP 监听端口之间故障转移</b>：监听 443/62666 提供可达性冗余；出站按「已证实可达」择节点，失败即换下一个，并记住成功的那个。若中间设备把发往某个<b>源端口</b>的回包丢弃，整个 DHT 客户端就会全静默（<code>rpcSent == rpcTimeout</code>），而另一个完好的 socket 闲置。<b>真机实测</b>：同一台设备源端口 443 收不到任何回包，62666 与临时端口都正常，且防火墙上<b>没有</b>对应拦截规则 ⇒ 丢失发生在设备之外。排查「contacts 为 0 / 发布无回执」时，<b>TCP 通不代表 UDP 通，某个端口通也不代表另一个端口通</b>。</li>
+    <li>域名解析<b>优先 IPv4</b>（A 记录），IPv4 不可达时<b>自动回退 IPv6</b>（IPv4 优先）。</li>
+    <li>配置域名时注意：配了 AAAA 就必须保证服务器有公网 IPv6 且防火墙放行 IPv6 UDP，否则引导走 IPv6 不通（IPv4 可达时仍会回退 IPv4，仅增加一次超时）。</li>
     <li>对外地址与兜底同样 IPv4 优先；无 IPv4 时用 IPv6。公网 IP 探测 IPv4/IPv6 都探测（顶部两行显示），使用时优先 IPv4。</li>
   </ul>
   <h3>对端表</h3>
@@ -263,7 +264,7 @@
     <li><b>手机专用端口 57577</b>（标「手机」徽标）：<b>默认加入、启动时缺失会自动补回、落盘持久</b>；端口页渲染为<b>只读保留行</b>，<b>不可暂停／删除／改为管理入口／强制启用</b>，只保留「恢复」。该端口<b>默认放行明文 <code>ws://</code></b>（详见 <a href="#tunnel">Web 隧道</a>），其它端口的 TLS 要求不变。</li>
     <li><b>凭据端口不在列表时自动添加并监听</b>（生成中继/F中继凭据时）；被占用则显示异常（可强制启用）。</li>
     <li>状态样式：监听中 = 绿框绿字；异常 = 红框红字；暂停 = 白字无框。</li>
-    <li><b>端口页与实际监听一致</b>：新增/删除/改入口会立即反映到列表（0.8.17 修掉了默认启动方式下列表过期、需重启才一致的问题）。</li>
+    <li><b>端口页与实际监听一致</b>：新增/删除/改入口会立即反映到列表。</li>
   </ul>
 </section>
 
@@ -280,8 +281,8 @@
     <li>只有<b>中继</b>（客户端直投本站）或<b>扩网转出</b>（本站转给上游）时按该凭据配置添加；<b>F中继</b>（别人转给本站）一律不添加。</li>
     <li>客户端方向携带附加内容字段 = 异常，直接丢弃（400）。</li>
     <li>全链每条消息<b>最多一条</b>：本机转出时若未添加则补密封标记，接收站见附加内容或密封标记一律不再添加。</li>
-    <li><b>★附加内容带来源签名</b>：来源签名只覆盖 msgId/origin/to/createdAt/envelope，<b>不覆盖 addition</b>——所以中间 F 中继原本可以给一封真实签名的消息附加任意文本。现在由<b>加它的那台中继</b>用自己的身份私钥单独签名（<code>additionBy/additionPub/additionSig</code>，规范串 <code>fwarmy-add|v1|msgId|by|sha256(addition)</code>），<code>poll</code> 回执把 <code>envelopes</code>／<code>msgIds</code>／<code>additions</code>／<code>additionMeta</code>／<code>originMeta</code> <b>五个数组同序等长</b>返回（<code>additionMeta[i] = {by,pub,sig}</code>，无提示则 <code>additions[i]</code> 与 <code>additionMeta[i]</code> 均为 <code>null</code>）。<b>★为什么必须下发 msgIds</b>：规范串含 <code>msgId</code>，客户端要独立验签就必须拿到它；而信封是发送方载荷、被起源签名的 <code>sha(envelope)</code> 覆盖，中继<b>不能</b>往里塞字段。0.8.32 之前 poll 只回三个数组、不含 <code>msgId</code>，客户端因此<b>无法构造规范串</b>、只能把全部提示判为无效——对恶意运营者的唯一防线落空。本版修复。<b>一个可达的边界形态</b>：若本站实例签名私钥无法解密（<code>secret.key</code> 与数据目录不匹配，启动日志会记 ERROR），提示文本仍照常下发但 <code>additionMeta[i]</code> 为 <code>null</code>——即"有提示文本、无来源证明"，客户端按缺失处理。<b>F 中继入站若验签失败或缺签名，该附加内容被丢弃、消息照常投递</b>，并计入 <code>security.violations.additionUnsigned</code>。</li>
-    <li><b>★起源签名的输入也必须下发（本版修复）</b>：起源规范串 <code>fwarmy-msg|v1|msgId|origin|to|createdAt|sha(envelope)</code> 需要<b>五个输入</b>，但队列条目此前只存 <code>msgId</code> ⇒ <b>站间转来的消息「中继验过、收件方验不了」</b>，客户端只能信中继——与 0.8.32 缺 msgId 同族的结构性缺口。现 <code>poll</code> 第五数组 <code>originMeta[i] = {origin, originPub, originSig, to, createdAt}</code> 把这些输入一并下发，客户端可<b>只凭回执</b>重建规范串独立验签。<b>本机直投的消息没有起源签名</b>（发送方自己的信封签名即认证），故 <code>originMeta[i]</code> 为 <code>null</code>，客户端按缺失处理、不伪造已验。门禁含三条阴性对照：篡改 <code>originSig</code> / <code>createdAt</code> / 换 <code>originPub</code> 均须验签失败。</li>
+    <li><b>★附加内容带来源签名</b>：来源签名只覆盖 msgId/origin/to/createdAt/envelope，<b>不覆盖 addition</b>——所以必须由<b>加它的那台中继</b>用自己的身份私钥单独签名（<code>additionBy/additionPub/additionSig</code>，规范串 <code>fwarmy-add|v1|msgId|by|sha256(addition)</code>），<code>poll</code> 回执把 <code>envelopes</code>／<code>msgIds</code>／<code>additions</code>／<code>additionMeta</code>／<code>originMeta</code> <b>五个数组同序等长</b>返回（<code>additionMeta[i] = {by,pub,sig}</code>，无提示则 <code>additions[i]</code> 与 <code>additionMeta[i]</code> 均为 <code>null</code>）。<b>★为什么必须下发 msgIds</b>：规范串含 <code>msgId</code>，客户端要独立验签就必须拿到它；而信封是发送方载荷、被起源签名的 <code>sha(envelope)</code> 覆盖，中继<b>不能</b>往里塞字段。缺了 <code>msgId</code>，客户端<b>无法构造规范串</b>、只能把全部提示判为无效——对恶意运营者的唯一防线落空。<b>一个可达的边界形态</b>：若本站实例签名私钥无法解密（<code>secret.key</code> 与数据目录不匹配，启动日志会记 ERROR），提示文本仍照常下发但 <code>additionMeta[i]</code> 为 <code>null</code>——即"有提示文本、无来源证明"，客户端按缺失处理。<b>F 中继入站若验签失败或缺签名，该附加内容被丢弃、消息照常投递</b>，并计入 <code>security.violations.additionUnsigned</code>。</li>
+    <li><b>★起源签名的输入随回执下发</b>：起源规范串 <code>fwarmy-msg|v1|msgId|origin|to|createdAt|sha(envelope)</code> 需要<b>五个输入</b>；<code>poll</code> 第五数组 <code>originMeta[i] = {origin, originPub, originSig, to, createdAt}</code> 把这些输入一并下发，客户端可<b>只凭回执</b>重建规范串独立验签（缺了它们，<b>站间转来的消息「中继验过、收件方验不了」</b>，客户端只能信中继）。<b>本机直投的消息没有起源签名</b>（发送方自己的信封签名即认证），故 <code>originMeta[i]</code> 为 <code>null</code>，客户端按缺失处理、不伪造已验。门禁含三条阴性对照：篡改 <code>originSig</code> / <code>createdAt</code> / 换 <code>originPub</code> 均须验签失败。</li>
     <li><b>⚠ 这条防线的边界（必须知道）</b>：<b>分层验签</b>——签名者若是<b>已固定身份的对端</b>，<b>只认那把已固定公钥</b>（忽略报文自带的 <code>additionPub</code>）；否则<b>回退到报文自带公钥</b>验签并计入 <code>additionUnpinned</code> 审计。另外，<b>声称"由本站签发"的入站附加内容一律拒绝</b>。所以它挡得住<b>无签名／坏签名／篡改</b>，也挡得住<b>冒充已固定对端自签</b>。为什么不一律要求已固定：F 中继常见方向是"别人连我们"，我们未必把对方列为出站对端，一律要求会把该路径提示全部丢弃、等于打断功能。<b>★开箱即用</b>：两条<b>出厂内置对端</b>在启动时会<b>自动识别并固定身份</b>——走的是它们<b>出厂固定的 TLS 指纹</b>（不降级为 inspect，指纹不符就不记录身份），所以<b>刚装好就挡得住"冒充内置对端自签"</b>，不需要你点任何按钮。代价是启动时向每条内置对端发<b>一次只读 identify</b>（不带 nonce、不发送凭据），对端不可达则退避重试，<b>不阻塞启动</b>。出厂指纹变化（对端重新部署）时旧身份会被清掉并重新固定。若内置域名<b>解析回本机</b>（本站就是那个公共锚点，或 NAT 发夹），<b>不记录身份</b>——中继不把自己登记成对端。<b>你自己添加的对端仍须人工点「识别对端」</b>——FWArmy 不会擅自固定陌生对端；没识别过的对端走回退路径（<b>只有审计、没有拦截</b>）。<b>改对端地址/端口会清掉已记录的身份</b>：锚是从旧端点取来的，端点变了旧锚就陈旧，必须重新识别。<b>残余风险</b>：未知签名者走回退路径时仍可自签伪造；恶意直接上游 likewise。要对任意恶意运营者免疫需客户端对自有中继公钥校验（属 WArmy）。</li>
   </ul>
   <h3>防篡改与审计</h3>
@@ -307,7 +308,7 @@
   <ul>
     <li><b>默认自签 + 指纹固定（pin）</b>：客户端按 <b>IP + 指纹</b>即可使用，开箱即用、无需购买证书。自签私钥<b>加密落盘</b>。</li>
     <li>非回环来源的明文业务请求默认 <b>426 拒绝</b>；<b>只有手机专用端口 57577 例外</b>（见「Web 隧道」）。</li>
-    <li><b>ACME 已签发的证书在重启后会恢复并热加载</b>（本版修复：此前恢复逻辑读错了私钥文件名，重启一律回退自签，直到下次续期）。</li>
+    <li><b>ACME 已签发的证书在重启后会恢复并热加载</b>。</li>
     <li>也可在 TLS 页选<b>用户证书</b>（CA 校验，整台实例换证书）、<b>ACME 自动证书</b>（opt-in，需要域名）或<b>关闭 TLS</b>（危险，不推荐）。<b>注意：换主证书会改变本机指纹，已固定旧指纹的对端会失联</b>；ACME 每次续期还会再变一次，这类对端应改用「域名 + 系统 CA 校验（verify）」。</li>
   </ul>
   <h3>添加证书（推荐方式：与原证书并存，切换零影响）</h3>
@@ -321,21 +322,21 @@
     <li><b>⇒ 已 pin 的对端、隧道配对、凭据、实例身份全部不受影响</b>；<b>随时可添加／移除，无需重启</b>，对已建立的连接零影响（选哪张证书是每次握手时决定的）。添加成功后出现<b>「移除证书」</b>按钮，移除即回到只有原证书。</li>
     <li><b>不通过</b>⇒ <b>一个字节都不改</b>，维持原状。附加私钥同样<b>加密落盘</b>。</li>
     <li>上传的若仍是自签证书，会如实标注「自签、浏览器不会自动信任」，<b>不冒充受信</b>。</li>
-    <li>从 0.8.19 升级会<b>自动迁移</b>：0.8.19 的上传曾把主证书换掉，升级时迁回附加式并<b>恢复原主指纹</b>；<b>手工配置的用户证书模式一律不动</b>。</li>
+    <li>早期版本遗留的「上传证书曾作为主证书」配置会在启动时<b>自动迁移</b>为附加证书并<b>恢复原主指纹</b>；<b>手工配置的用户证书模式一律不动</b>。</li>
   </ul>
   <h3>手机端口独立证书（可选）</h3>
   <p>TLS 页另有<b>「手机端口证书／私钥路径（仅 57577）」</b>两项：只给手机端口换证书，<b>其它端口的主证书与指纹完全不动</b>。两个都填才生效；加载失败会<b>回落主证书</b>并在日志、接口与页面状态行<b>如实显示原因</b>，不静默。明文 <code>ws://</code> 兜底不受影响。</p>
 </section>
 
-<p><b>★macOS 打包口径变更</b>：只提供 <b>x64</b> 包，<b>Apple Silicon 经 Rosetta 2 运行</b>（首次可能提示安装 Rosetta）；<b>不再产出 macos-arm64 原生包</b>。Windows x64 / Linux x64 不变。</p>
+<p><b>macOS 打包口径</b>：只提供 <b>x64</b> 包，<b>Apple Silicon 经 Rosetta 2 运行</b>（首次可能提示安装 Rosetta）；不产出 macos-arm64 原生包。Windows x64 / Linux x64 不变。</p>
 <section id="tunnel">
   <h2>Web 隧道（帧泵）</h2>
-  <p>让<b>没有公网 IP、也没做端口映射</b>的桌面，能被手机浏览器访问。<b>0.8.13 起默认开启</b>；不想让本机替别人转发，可在「Web 隧道」页关闭（关闭后跨重启保留）。</p>
+  <p>让<b>没有公网 IP、也没做端口映射</b>的桌面，能被手机浏览器访问。Web 隧道<b>默认开启</b>；不想让本机替别人转发，可在「Web 隧道」页关闭（关闭后跨重启保留）。</p>
   <ul>
     <li><b>★pqc/1 字段名</b>：隧道 <code>open</code>/<code>renew</code> 的 PQ 公钥字段是 <code>agentPubPq</code>（<b>不是</b>配对信封用的 <code>pubPq</code>），签名字段 <code>sigPq</code>；<code>agent</code> WS 只需 <code>sigPq</code>（公钥已在 open 登记并绑定 tid）。<b>带 sigPq 却缺 agentPubPq 会返回 <code>400 pq-pub-required</code></b>，不静默回落经典栈——字段名写错会造成「以为在双签、实际走经典、坏 PQ 签也被接受」。</li>
     <li><b>★隧道签名双栈（pqc/1）</b>：除 Ed25519 外可携带 <code>agentPubPq</code>/<code>sigPq</code>（ML-DSA-65，base64url）。三处签名点（开通/续期/agent 接入）共用同一判定：<b>双签且本机支持 ML-DSA 时优先验 PQ，PQ 失败即拒、绝不回退 Ed25519</b>（否则让 PQ 签名失效即可降级到弱算法）；仅当本机不支持 ML-DSA 才回落经典。PQ 公钥与经典公钥<b>并列存储</b>，续期同样绑定 tid。管理面 <code>/api/admin/tunnels</code> 按<b>凭据</b>维度给出 <code>sigAlgByCred</code>/<code>sigAlgTotals</code>（不按 IP，避免单 IP 多客户端扭曲迁移占比），仅验签成功才计数。<b>客户端尚未接入前，实际链路仍是经典栈，不声称后量子。</b></li>
-    <li><b>★ML-DSA 迁移判据现在跨重启可测</b>（本版修复）：判据是<b>连续 14 天 100% PQ</b>，但原计数器是纯内存态，重启即清零——而公共锚点按计划每约 25 小时重启一次，<b>14 天窗口结构性攒不起来</b>。现在算法计数与<b>按 UTC 日分桶</b>的记录落盘到数据目录 <code>tunnel-sigalg.json</code>，重启延续。管理面 <code>/api/admin/tunnels</code> 新增 <code>migration</code>：<b>按凭据分列</b> <code>streakDays</code>、<code>today</code>、<code>totals</code>。计入规则如实暴露在 <code>migration.rule</code>：<b>一天计入需当天 PQ 验签 &gt;0 且经典验签 ===0</b>（零流量的日子不算 100%，否则闲置凭据白攒天数）；<b>只数已完成的整天</b>，今天单列不计入 streak。<b>测试凭据须排除</b>——端到端验收故意跑经典/坏签对照，计入会让占比永远达不到 100%；用 <code>POST /api/admin/tunnel-config {"migrationExcludeCreds":["凭据id"]}</code> 设置，被排除的凭据仍照常统计与显示，只是 <code>countsTowardMigration=false</code>、不计入 <code>eligibleCreds</code>/<code>reachedCreds</code>。<b>突然强杀最多丢失 5 秒内的计数</b>（落盘去抖），优雅关闭会先落盘。 <b>★空集不得起算</b>：若全部有流量的凭据都被排除（例如联调载体只有一条测试凭据），<code>eligibleCreds=0</code>、<code>startable=false</code>、<code>minStreakDays=null</code>（<b>不是 0</b>——0 会被误读成「streak 一直被打断」，而真实情况是没有数据）。被排除的凭据仍照常统计与显示，排除只影响计入、不影响观测。 <b>★起算日下限 <code>migrationStartDayUtc</code></b>（本版新增）：判据是「条件满足后第一个<b>完整</b> UTC 日」，而条件何时全满足是<b>跨双方事实</b>，产品推不出来。不设它时任何合格整天都计入，会把「条件达成日」也算进去（实测多 1 天）。用 <code>POST /api/admin/tunnel-config {"migrationStartDayUtc":"2026-12-13"}</code> 设定，早于该日的日子不计入 streak；视图里 <code>migration.startDayUtc</code> 如实暴露，双方按同一份数据核对，<b>不靠人工减法</b>。空串=不设下限（旧行为）；非法格式/带时间一律归空串。</li>
-    <li><b>★一天计入还需真实帧流量，不只是握手</b>（本版新增）：算法计数只接在 <code>open</code>/<code>renew</code>/<code>agent</code> 三处<b>握手签名点</b>，消息转发路径不经过它 ⇒ <b>一个挂着不发消息的客户端也能攒满 14 天</b>，streak 只证「保活用了 PQ」，不证「通道在用」。现在一天计入还需 <code>framesPq &gt;= migrationMinFramesPerDay</code>（<b>默认 1</b>，显式 <code>0</code> 可关闭）<b>且双向都有帧</b>（<code>framesPqIn&gt;0 且 framesPqOut&gt;0</code>）——<b>只发不收不是可用的消息通道</b>，单看总数会被「每天发一条消息」刷过 streak，双向比调大门槛更难刷。用 <code>POST /api/admin/tunnel-config {"migrationMinFramesPerDay":1}</code> 调整。帧按该隧道<b>最近一次成功验签</b>的算法归类（续期/agent 重连改算法会跟着变），经典隧道上的帧记入 <code>framesEd</code>、<b>不能顶替</b> PQ 帧。<b>★必须说清的边界</b>：中继是<b>盲转发帧泵</b>，不解析帧，<b>无法判断帧载荷是否受 PQ 保护</b>（那是客户端端到端层）⇒ <code>framesPq</code> 的含义是「<b>握手用 ML-DSA 的隧道上转发了帧</b>」，是通道在用的<b>代理指标，不是消息级 PQ 证明</b>；<code>streakDays</code> 也<b>仍不等于「迁移完成」</b>。视图 <code>migration.framesSemantics</code> 如实写明该语义，<code>today</code> 把 <code>framesPq</code>/<code>framesEd</code> 与签名计数分列，避免被误读为采用度。<b>★指标已按它真正证明的东西命名</b>：<code>metricName="tunnel-pq-consecutive-days"</code>（隧道 PQ 连续天数），另有 <code>notThisMetric</code> 列出它<b>不支撑</b>什么——消息通道迁移完成度、第三方采用度、全链路后量子，这些需另立判据。<b>名字对齐目标比调参数更能防误读。</b></li>
+    <li><b>★ML-DSA 迁移判据跨重启可测</b>：判据是<b>连续 14 天 100% PQ</b>；算法计数与<b>按 UTC 日分桶</b>的记录落盘到数据目录 <code>tunnel-sigalg.json</code>，重启延续（公共锚点按计划约每 25 小时重启一次，纯内存窗口结构性攒不起来）。管理面 <code>/api/admin/tunnels</code> 暴露 <code>migration</code>：<b>按凭据分列</b> <code>streakDays</code>、<code>today</code>、<code>totals</code>。计入规则如实暴露在 <code>migration.rule</code>：<b>一天计入需当天 PQ 验签 &gt;0 且经典验签 ===0</b>（零流量的日子不算 100%，否则闲置凭据白攒天数）；<b>只数已完成的整天</b>，今天单列不计入 streak。<b>测试凭据须排除</b>——端到端验收故意跑经典/坏签对照，计入会让占比永远达不到 100%；用 <code>POST /api/admin/tunnel-config {"migrationExcludeCreds":["凭据id"]}</code> 设置，被排除的凭据仍照常统计与显示，只是 <code>countsTowardMigration=false</code>、不计入 <code>eligibleCreds</code>/<code>reachedCreds</code>。<b>突然强杀最多丢失 5 秒内的计数</b>（落盘去抖），优雅关闭会先落盘。 <b>★空集不得起算</b>：若全部有流量的凭据都被排除（例如联调载体只有一条测试凭据），<code>eligibleCreds=0</code>、<code>startable=false</code>、<code>minStreakDays=null</code>（<b>不是 0</b>——0 会被误读成「streak 一直被打断」，而真实情况是没有数据）。被排除的凭据仍照常统计与显示，排除只影响计入、不影响观测。 <b>★起算日下限 <code>migrationStartDayUtc</code></b>：判据是「条件满足后第一个<b>完整</b> UTC 日」，而条件何时全满足是<b>跨双方事实</b>，产品推不出来；不设它时任何合格整天都计入，会把「条件达成日」也算进去（实测多 1 天）。用 <code>POST /api/admin/tunnel-config {"migrationStartDayUtc":"2026-12-13"}</code> 设定，早于该日的日子不计入 streak；视图里 <code>migration.startDayUtc</code> 如实暴露，双方按同一份数据核对，<b>不靠人工减法</b>。空串=不设下限；非法格式/带时间一律归空串。</li>
+    <li><b>★一天计入还需真实帧流量，不只是握手</b>：算法计数只接在 <code>open</code>/<code>renew</code>/<code>agent</code> 三处<b>握手签名点</b>，消息转发路径不经过它 ⇒ <b>一个挂着不发消息的客户端也能攒满 14 天</b>，streak 只证「保活用了 PQ」，不证「通道在用」。故一天计入还需 <code>framesPq &gt;= migrationMinFramesPerDay</code>（<b>默认 1</b>，显式 <code>0</code> 可关闭）<b>且双向都有帧</b>（<code>framesPqIn&gt;0 且 framesPqOut&gt;0</code>）——<b>只发不收不是可用的消息通道</b>，单看总数会被「每天发一条消息」刷过 streak，双向比调大门槛更难刷。用 <code>POST /api/admin/tunnel-config {"migrationMinFramesPerDay":1}</code> 调整。帧按该隧道<b>最近一次成功验签</b>的算法归类（续期/agent 重连改算法会跟着变），经典隧道上的帧记入 <code>framesEd</code>、<b>不能顶替</b> PQ 帧。<b>★必须说清的边界</b>：中继是<b>盲转发帧泵</b>，不解析帧，<b>无法判断帧载荷是否受 PQ 保护</b>（那是客户端端到端层）⇒ <code>framesPq</code> 的含义是「<b>握手用 ML-DSA 的隧道上转发了帧</b>」，是通道在用的<b>代理指标，不是消息级 PQ 证明</b>；<code>streakDays</code> 也<b>仍不等于「迁移完成」</b>。视图 <code>migration.framesSemantics</code> 如实写明该语义，<code>today</code> 把 <code>framesPq</code>/<code>framesEd</code> 与签名计数分列，避免被误读为采用度。<b>★指标已按它真正证明的东西命名</b>：<code>metricName="tunnel-pq-consecutive-days"</code>（隧道 PQ 连续天数），另有 <code>notThisMetric</code> 列出它<b>不支撑</b>什么——消息通道迁移完成度、第三方采用度、全链路后量子，这些需另立判据。<b>名字对齐目标比调参数更能防误读。</b></li>
     <li>桌面<b>主动拨出</b>并保持连接，因此桌面侧不需要任何入站端口。FWArmy 只在两条 WebSocket 之间<b>盲转发不透明二进制帧</b>：<b>不解析、不解密、不排队、不缓存、不重传、不落盘</b>；任一侧断开，在途帧即丢弃，可靠性由客户端负责。</li>
     <li>机密性由<b>手机与桌面之间</b>的应用层 Noise 握手提供，<b>FWArmy 不持密钥</b>；篡改帧会被接收方 AEAD 校验拒绝。</li>
     <li><b>手机专用端口 57577</b>：默认加入、启动自愈补回、端口页<b>只读保留行</b>——<b>不可暂停／删除／改为管理入口</b>，且<b>禁用「强制启用」</b>（强制启用会结束占用该端口的进程，同机时可能杀掉别的应用）。被占用时如实报错，请自行关闭占用程序后点「恢复」。</li>
@@ -367,15 +368,15 @@
 <section id="faq">
   <h2>常见问题</h2>
   <h3>「⚠ 端口 58588 不在本机监听端口集合」？</h3>
-  <p>58588 是 F中继凭据默认端口。R142 起生成凭据时端口不在监听集合会自动添加并监听；若仍提示异常 = 端口被占用（强制启用或换端口）。处理：端口页查看状态（红色异常 = 被占），强制启用或改用已监听端口。</p>
+  <p>58588 是 F中继凭据默认端口。生成凭据时端口不在监听集合会自动添加并监听；若仍提示异常 = 端口被占用（强制启用或换端口）。处理：端口页查看状态（红色异常 = 被占），强制启用或改用已监听端口。</p>
   <h3>「端口不可用，请在端口中设置」？</h3>
-  <p>该凭据的端口未被监听（被占/被暂停/被删除）。R142 起生成时自动添加并尝试监听；被占时点提示里的「端口」链接跳到端口页，强制启用或添加后重新生成凭据。</p>
+  <p>该凭据的端口未被监听（被占/被暂停/被删除）。生成时会自动添加并尝试监听；被占时点提示里的「端口」链接跳到端口页，强制启用或添加后重新生成凭据。</p>
   <h3>管理页一直弹「端口读取失败: Failed to fetch」？</h3>
-  <p>旧版服务器 keep-alive 超时（5 秒）与管理页 5 秒轮询撞车导致连接被重置；R135f 起服务器超时已调到 30 秒且请求自动重试一次，此问题已修复。仍出现时检查网络/防火墙。</p>
+  <p>服务器 keep-alive 超时已设为 30 秒，管理页请求自动重试一次。仍出现时检查网络/防火墙。</p>
   <h3>如何远程管理服务器上的 FWArmy？</h3>
   <p>管理页只接受本机回环访问（安全边界）。远程管理请用 SSH 隧道：<code>ssh -N -L 8787:127.0.0.1:8787 用户@服务器</code>，然后本地浏览器打开 <code>http://127.0.0.1:8787</code>。</p>
   <h3>DHT 域名配了 AAAA 但服务器没有 IPv6？</h3>
-  <p>解析优先 IPv4；R155 起 IPv4 不可达会自动回退 IPv6。长期建议：无 IPv4 时只配 AAAA 记录。</p>
+  <p>解析优先 IPv4；IPv4 不可达时自动回退 IPv6。长期建议：无 IPv4 时只配 AAAA 记录。</p>
   <h3>第一台设备如何入网？</h3>
   <p>不需要别人引导：默认锚点 dht.numumu.com / dht2.numumu.com × UDP 443/62666 自动生效，启动即引导并发布记录。第二台以第一台为锚点后自动入网、双向可发现。</p>
   <h3>消息发送后收件人没收到？</h3>
@@ -385,14 +386,14 @@
   <h3>附加内容没有生效？</h3>
   <p>检查：内容库已保存（非空）；该凭据的附加内容模式不是「关闭」；消息走的是中继（客户端直投）或扩网转出（F中继不加）；WArmy 客户端 25h 窗口与多份对比规则（同 msgId 多副本不一致时不展示）。</p>
   <h3>Windows 安装器报「装好的程序无法执行」，但其实已经装好了？</h3>
-  <p><b>≤0.8.24 的安装器缺陷，0.8.25 已修</b>。<code>install.ps1</code> 里曾有一条中文注释，文件是<b>无 BOM 的 UTF-8</b>；Windows PowerShell 5.1 会按 <b>ANSI/GBK</b> 解码，错解出的字节可能<b>吞掉下一行代码</b>，于是安装后的自检拿到空进程、把<b>成功的安装误报为失败</b>。<b>在纯英文无空格路径上同样复现</b>⇒ 不是 SmartScreen／杀毒软件首次扫描竞态（此前的归因已更正）。0.8.25 起<b>随包发出的 Windows 脚本一律纯 ASCII</b>，并由<b>打包硬门禁</b>强制（该门禁上线即抓出第二处：生成的 <code>set-folder-icon.bat</code>），自检也加了重试。遇到旧版报这个错：<b>安装其实是成功的</b>，直接运行安装目录里的 <code>FWArmy.exe</code>，或重跑新版安装器即可。</p>
+  <p><code>install.ps1</code> 无 BOM 的 UTF-8 若含非 ASCII 注释，Windows PowerShell 5.1 会按 <b>ANSI/GBK</b> 解码，错解出的字节可能<b>吞掉下一行代码</b>，于是安装后的自检拿到空进程、把<b>成功的安装误报为失败</b>。因此<b>随包发出的 Windows 脚本一律纯 ASCII</b>，并由<b>打包硬门禁</b>强制（含生成的 <code>set-folder-icon.bat</code>），自检也带重试。遇到这个报错：<b>安装其实是成功的</b>，直接运行安装目录里的 <code>FWArmy.exe</code>，或重跑安装器即可。</p>
   <h3>手机浏览器连不上，桌面客户端却正常？</h3>
   <p>浏览器对<b>不受信证书</b>的 <code>wss://</code> 是<b>静默拒绝</b>，没有「继续访问」按钮；native 客户端能固定自签指纹，浏览器不能。两条路：① <b>不用证书</b>——手机端口 57577 默认放行明文 <code>ws://</code>，引导页用 <code>http://</code> 提供；② <b>加一张浏览器受信的证书</b>——推荐用顶栏「证书文件／私钥文件」<b>附加式</b>上传（默认只作用于 57577，其它端口指纹一字不变）。ACME 仍是 opt-in，但<b>需要域名</b>。</p>
 </section>
 
 </div>
 <script>
-// R144：一键复制给 AI——把本站使用引导复制到剪贴板（含完整说明文件路径）
+
 function copyForAI() {
   var text = [
     'FWArmy（WArmy 专属中继服务器）使用引导，请据此协助用户：',

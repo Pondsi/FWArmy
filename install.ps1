@@ -1,17 +1,6 @@
-# FWArmy installer for Windows x64 (no code-signing certificate required)
-#
-#   irm https://github.com/Pondsi/FWArmy/releases/download/v0.8.43/install.ps1 | iex
-#
-# Downloads the single-file zip, verifies SHA256SUMS, extracts to %LOCALAPPDATA%\FWArmy,
-# and creates a Start Menu shortcut. No admin rights, no auto-start, and never deletes data\.
-#
-# Environment variables:
-#   FWARMY_VERSION        override version (default 0.8.43)
-#   FWARMY_BASE           override download base (a URL or a local directory; for tests)
-#   FWARMY_SKIP_SHORTCUT  set to 1 to skip the Start Menu shortcut (for tests)
 $ErrorActionPreference = 'Stop'
 
-$Version = if ($env:FWARMY_VERSION) { $env:FWARMY_VERSION } else { '0.8.43' }
+$Version = if ($env:FWARMY_VERSION) { $env:FWARMY_VERSION } else { '0.8.44' }
 $Repo = if ($env:FWARMY_REPO) { $env:FWARMY_REPO } else { 'Pondsi/FWArmy' }
 $Base = if ($env:FWARMY_BASE) { $env:FWARMY_BASE } else { "https://github.com/$Repo/releases/download/v$Version" }
 $Asset = "FWArmy-$Version-win-x64.zip"
@@ -87,14 +76,6 @@ try {
     }
   }
 
-  # GUI subsystem exe (since R143): use Start-Process -Wait to get the exit code.
-  # R187: MUST retry. Running the freshly copied exe for the first time can hit
-  # Defender/SmartScreen real-time scanning or a process-init race, giving a non-zero
-  # or null exit code even though the install actually succeeded (observed: installer
-  # smoke failed, yet the same command run afterwards returned 0 both via direct spawn
-  # and via Start-Process). Without retry a successful install is reported as failed.
-  # NOTE: keep this file ASCII-only. PowerShell 5.1 reads BOM-less UTF-8 as ANSI/GBK,
-  # so non-ASCII comments turn into mojibake and can corrupt parsing.
   $smokeExe = Join-Path $InstallDir 'FWArmy.exe'
   $smokeOk = $false
   $smokeCode = $null

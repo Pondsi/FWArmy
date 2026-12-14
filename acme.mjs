@@ -1,22 +1,22 @@
-/**
- * acme —— ACME (RFC 8555) 最小客户端 + 证书自动续期管理（F1）。
- *
- * 为什么需要它：**手机浏览器对 `wss://` 连到不受信证书是静默失败，没有"仍然继续"选项**。
- * 所以 Web 隧道要让普通用户可用，FWArmy 的公网入口必须持有浏览器信任的证书。
- *
- * 零依赖实现：ES256 JWS、DER 手工编码 CSR、HTTP-01 与 DNS-01 两种挑战。
- * DNS-01 内置 duckdns 与 cloudflare 两个 provider，另有一个通用 webhook provider
- * 覆盖其余所有 DNS 服务商（用户自备一个能写 TXT 记录的 HTTP 端点即可）。
- *
- * 硬性要求（写进实现，不是注释里的愿望）：
- *  - **续期失败绝不能中断正在运行的服务**：继续用旧证书直到它真的过期，同时如实上报原因；
- *  - 账户私钥与证书私钥都由调用方用 secret box 加密落盘；
- *  - 每一步失败都返回**具体原因**，不吞错、不假装成功。
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 import crypto from 'node:crypto';
 
 export const ACME_LETSENCRYPT_PROD = 'https://acme-v02.api.letsencrypt.org/directory';
-/** RFC 8555 §6.1 要求的客户端标识；缺失会被 Pebble 等实现直接拒为 400 malformed。 */
+
 export const ACME_USER_AGENT = 'FWArmy-ACME/1.0';
 export const ACME_LETSENCRYPT_STAGING = 'https://acme-staging-v02.api.letsencrypt.org/directory';
 export const ACME_GOOGLE_PROD = 'https://dv.acme-v02.api.pki.goog/directory';
@@ -24,7 +24,7 @@ export const ACME_GOOGLE_PROD = 'https://dv.acme-v02.api.pki.goog/directory';
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest();
 
-/* ─────────────── 最小 DER 编码（只够拼一个 PKCS#10 CSR） ─────────────── */
+
 
 function derLen(n) {
   if (n < 0x80) return Buffer.from([n]);
@@ -41,7 +41,7 @@ function derSeq(...items) { return derTlv(0x30, Buffer.concat(items)); }
 function derSet(...items) { return derTlv(0x31, Buffer.concat(items)); }
 function derInt(v) {
   if (Buffer.isBuffer(v)) {
-    // 正整数：最高位为 1 时前补 0x00
+    
     const need = v[0] & 0x80 ? Buffer.concat([Buffer.from([0]), v]) : v;
     return derTlv(0x02, need);
   }
@@ -67,39 +67,39 @@ function derUtf8(s) { return derTlv(0x0c, Buffer.from(String(s), 'utf8')); }
 function derBits(buf) { return derTlv(0x03, Buffer.concat([Buffer.from([0]), buf])); }
 function derCtx(n, content) { return derTlv(0xa0 | n, content); }
 function derName(cn) {
-  // Name = RDNSequence，单 RDN，单 ATV：CN
+  
   return derSeq(derSet(derSeq(derOid('2.5.4.3'), derUtf8(cn))));
 }
 
-/**
- * 构造 PKCS#10 CSR（DER）。
- * @param {object} o { privateKey, commonName, dnsNames }
- */
+
+
+
+
 export function buildCsr({ privateKey, commonName, dnsNames }) {
   const spki = crypto.createPublicKey(privateKey).export({ type: 'spki', format: 'der' });
   const sanItems = dnsNames.map((d) => derTlv(0x82, Buffer.from(String(d), 'utf8')));
-  // Extensions = SEQUENCE OF Extension；extensionRequest 的值是 SET { Extensions }
+  
   const extensions = derSeq(
-    derSeq(derOid('2.5.29.17'), derTlv(0x04, derSeq(...sanItems))), // subjectAltName
+    derSeq(derOid('2.5.29.17'), derTlv(0x04, derSeq(...sanItems))), 
   );
-  // Attribute = SEQUENCE { type OID, values SET OF ANY }
+  
   const attribute = derSeq(derOid('1.2.840.113549.1.9.14'), derSet(extensions));
-  // attributes [0] 是 IMPLICIT 标记：0xA0 **取代** SET OF 的标签，因此里面直接放 Attribute，不能再包一层
+  
   const attrs = derTlv(0xa0, attribute);
   const cri = derSeq(derInt(0), derName(commonName), spki, attrs);
-  const alg = derSeq(derOid('1.2.840.10045.4.3.2')); // ecdsa-with-SHA256
+  const alg = derSeq(derOid('1.2.840.10045.4.3.2')); 
   const sig = crypto.sign('sha256', cri, privateKey);
   return derSeq(cri, alg, derBits(sig));
 }
 
-/* ─────────────── JWS（ES256，flattened JSON） ─────────────── */
+
 
 function ecPubJwk(publicKey) {
   const jwk = publicKey.export({ format: 'jwk' });
   return { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y };
 }
 
-/** RFC 7638 JWK 指纹（字段必须按字典序、无空白）。 */
+
 export function jwkThumbprint(jwk) {
   const canon = `{"crv":"${jwk.crv}","kty":"${jwk.kty}","x":"${jwk.x}","y":"${jwk.y}"}`;
   return b64u(sha256(Buffer.from(canon, 'utf8')));
@@ -110,27 +110,27 @@ function signJws({ privateKey, url, nonce, kid, payload }) {
   const protectedObj = { alg: 'ES256', nonce, url };
   if (kid) protectedObj.kid = kid; else protectedObj.jwk = jwk;
   const protectedB64 = b64u(Buffer.from(JSON.stringify(protectedObj), 'utf8'));
-  // POST-as-GET：payload 为空字符串（不是 "{}"，也不是 null）
+  
   const payloadB64 = payload === '' ? '' : b64u(Buffer.from(JSON.stringify(payload), 'utf8'));
   const signingInput = `${protectedB64}.${payloadB64}`;
   const sig = crypto.sign('sha256', Buffer.from(signingInput, 'utf8'), { key: privateKey, dsaEncoding: 'ieee-p1363' });
   return { protected: protectedB64, payload: payloadB64, signature: b64u(sig) };
 }
 
-/* ─────────────── DNS-01 providers ─────────────── */
 
-/**
- * 每个 provider 实现 setTxt(record, value) 与 clearTxt(record)。
- * record 形如 `_acme-challenge.fw.example.com`。
- * 凭据由调用方解密后传入，本模块不落盘、不打日志。
- */
+
+
+
+
+
+
 export const DNS_PROVIDERS = {
   duckdns: {
     label: 'DuckDNS（免费子域，推荐给没有域名的用户）',
     async setTxt(record, value, cred, fetchImpl) {
       const token = cred.token || cred.apiToken || '';
       if (!token) throw new Error('duckdns 需要 token');
-      // DuckDNS 的 TXT API 用域名主体（去掉 _acme-challenge. 前缀）
+      
       const domain = record.replace(/^_acme-challenge\./, '');
       const url = `https://www.duckdns.org/update?domains=${encodeURIComponent(domain)}&txt=${encodeURIComponent(value)}&token=${encodeURIComponent(token)}`;
       const r = await fetchImpl(url, { method: 'GET', signal: AbortSignal.timeout(20_000) });
@@ -141,7 +141,7 @@ export const DNS_PROVIDERS = {
       const token = cred.token || cred.apiToken || '';
       const domain = record.replace(/^_acme-challenge\./, '');
       const url = `https://www.duckdns.org/update?domains=${encodeURIComponent(domain)}&txt=&clear=true&token=${encodeURIComponent(token)}`;
-      try { await fetchImpl(url, { method: 'GET', signal: AbortSignal.timeout(20_000) }); } catch { /* 清理失败不影响签发结果 */ }
+      try { await fetchImpl(url, { method: 'GET', signal: AbortSignal.timeout(20_000) }); } catch {  }
     },
   },
   cloudflare: {
@@ -185,7 +185,7 @@ export const DNS_PROVIDERS = {
             method: 'DELETE', headers: { authorization: `Bearer ${cred.apiToken}` }, signal: AbortSignal.timeout(20_000),
           });
         }
-      } catch { /* 清理失败不影响签发结果 */ }
+      } catch {  }
     },
   },
   webhook: {
@@ -209,22 +209,22 @@ export const DNS_PROVIDERS = {
           body: JSON.stringify({ action: 'clear', record, value, domain: cred.domain || '' }),
           signal: AbortSignal.timeout(30_000),
         });
-      } catch { /* noop */ }
+      } catch {  }
     },
   },
 };
 
-/* ─────────────── ACME 客户端 ─────────────── */
+
 
 export class AcmeClient {
-  /**
-   * @param {object} o {
-   *   directoryUrl, accountKeyPem, email, fetchImpl?, log?, now?, sleep?,
-   *   httpChallengeStore?: { set(token, value), get(token), del(token) },   // HTTP-01
-   *   dnsProvider?, dnsCredential?,                                          // DNS-01
-   *   pollIntervalMs?, pollTimeoutMs?, propagateMs?
-   * }
-   */
+  
+
+
+
+
+
+
+
   constructor(o = {}) {
     this.directoryUrl = o.directoryUrl || ACME_LETSENCRYPT_PROD;
     this.accountKey = crypto.createPrivateKey(o.accountKeyPem);
@@ -246,8 +246,8 @@ export class AcmeClient {
   }
 
   async _req(url, init = {}) {
-    // RFC 8555 §6.1：客户端应带 User-Agent。Pebble（Let's Encrypt 官方测试实现）对缺失 UA 直接回
-    // 400 malformed，真实 CA 互操作同样需要它。原先所有 ACME 请求都不带 UA，是模拟 CA 查不出的缺陷。
+    
+    
     const headers = { 'user-agent': ACME_USER_AGENT, ...(init.headers || {}) };
     const r = await this.fetchImpl(url, { ...init, headers });
     const n = r.headers.get('replay-nonce');
@@ -258,15 +258,15 @@ export class AcmeClient {
   async _json(url) {
     const r = await this._req(url);
     const text = await r.text();
-    let j = null; try { j = JSON.parse(text); } catch { /* noop */ }
+    let j = null; try { j = JSON.parse(text); } catch {  }
     if (!r.ok) throw new Error(`ACME ${url} → HTTP ${r.status}${j && j.detail ? '：' + j.detail : ''}`);
     return { status: r.status, headers: r.headers, body: j, location: r.headers.get('location') || '' };
   }
 
   async _signed(url, payload, { useKid = true } = {}) {
-    // RFC 8555 §6.5：服务端回 badNonce 时，客户端必须取新 nonce 重试。
-    // 原先没有重试，真实 CA（Pebble 实测首个 POST 即被拒）下签发会直接失败；
-    // 此前用模拟 CA 的门禁查不出这一条。
+    
+    
+    
     for (let attempt = 0; attempt < 3; attempt++) {
       if (!this.nonce) await this.newNonce();
       const body = signJws({ privateKey: this.accountKey, url, nonce: this.nonce, kid: useKid && this.accountUrl ? this.accountUrl : undefined, payload });
@@ -277,7 +277,7 @@ export class AcmeClient {
         signal: AbortSignal.timeout(30_000),
       });
       const text = await r.text();
-      let j = null; try { j = JSON.parse(text); } catch { /* noop */ }
+      let j = null; try { j = JSON.parse(text); } catch {  }
       if (r.ok) return { status: r.status, body: j, location: r.headers.get('location') || '' };
       const detail = j && j.detail ? j.detail : text.slice(0, 200);
       const isBadNonce = r.status === 400 && /badNonce/i.test(String((j && j.type) || '') + ' ' + detail);
@@ -303,19 +303,19 @@ export class AcmeClient {
     if (!this.nonce) throw new Error('ACME 服务器没有返回 Replay-Nonce');
   }
 
-  /** 创建或复用账户。返回 accountUrl（kid）。 */
+  
   async ensureAccount() {
     const dir = await this.loadDirectory();
     await this.newNonce();
     const payload = { termsOfServiceAgreed: true, ...(this.email ? { contact: [`mailto:${this.email}`] } : {}) };
-    // 先试 onlyReturnExisting，避免重复建号
+    
     try {
       const r = await this._signed(dir.newAccount, { ...payload, onlyReturnExisting: true }, { useKid: false });
       this.accountUrl = r.location;
       return { accountUrl: this.accountUrl, created: false };
     } catch (e) {
       if (e.status !== 400 || !/accountDoesNotExist/.test(String(e.detail || ''))) {
-        // 其它错误也尝试新建（有些 CA 对 onlyReturnExisting 的报错不同）
+        
         this.log('WARN', '[acme] 复用账户失败，改为新建：' + String(e.message).slice(0, 160));
       }
     }
@@ -378,10 +378,10 @@ export class AcmeClient {
     }
   }
 
-  /**
-   * 完整签发：账户 → 订单 → 挑战 → finalize(CSR) → 下载证书。
-   * @param {object} o { domain, altNames, certKeyPem }  certKeyPem 是**证书私钥**（与账户密钥分开）
-   */
+  
+
+
+
   async issueCertificate({ domain, altNames = [], certKeyPem }) {
     const dir = await this.loadDirectory();
     if (!this.accountUrl) await this.ensureAccount();
@@ -422,15 +422,15 @@ export class AcmeClient {
     if (!pem || !pem.includes('BEGIN CERTIFICATE')) throw new Error('下载证书失败：响应不是 PEM');
     const leaf = pem.split('-----END CERTIFICATE-----')[0] + '-----END CERTIFICATE-----\n';
     let notAfter = 0;
-    try { notAfter = new crypto.X509Certificate(leaf).validTo ? new Date(new crypto.X509Certificate(leaf).validTo).getTime() : 0; } catch { /* noop */ }
+    try { notAfter = new crypto.X509Certificate(leaf).validTo ? new Date(new crypto.X509Certificate(leaf).validTo).getTime() : 0; } catch {  }
     this.log('INFO', '[acme] 证书签发成功');
     return { certPem: pem, leafPem: leaf, chainPem: pem, orderUrl, notAfter };
   }
 
   async _downloadText(url) {
-    // 与 _signed 同一条 RFC 8555 §6.5 义务：这也是签名 POST，同样会撞 badNonce。
-    // 此前只有 _signed 有重试，本路径单发即抛 ⇒ 真实 CA 下续期偶发 HTTP 400。
-    // 错误必须带上服务端 detail，否则日志只剩 "HTTP 400"，无法定因。
+    
+    
+    
     for (let attempt = 0; attempt < 3; attempt++) {
       if (!this.nonce) await this.newNonce();
       const r = await this._req(url, {
@@ -442,7 +442,7 @@ export class AcmeClient {
       const t = await r.text();
       const n = r.headers.get('replay-nonce'); if (n) this.nonce = n;
       if (r.ok) return t;
-      let j = null; try { j = JSON.parse(t); } catch { /* noop */ }
+      let j = null; try { j = JSON.parse(t); } catch {  }
       const detail = j && j.detail ? j.detail : t.slice(0, 200);
       const isBadNonce = r.status === 400 && /badNonce/i.test(String((j && j.type) || '') + ' ' + detail);
       if (isBadNonce && attempt < 2) { this.nonce = null; await this.newNonce(); continue; }
@@ -454,7 +454,7 @@ export class AcmeClient {
   }
 }
 
-/* ─────────────── 密钥与续期管理 ─────────────── */
+
 
 export function newAccountKeyPem() {
   const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -466,20 +466,20 @@ export function newCertKeyPem() {
   return privateKey.export({ type: 'pkcs8', format: 'pem' });
 }
 
-/**
- * AcmeManager：把"证书从哪来、什么时候续、续不上怎么办"集中在一处。
- *
- * **续期失败绝不中断服务**：继续用现有证书直到真的过期，同时把原因如实上报给管理页。
- */
+
+
+
+
+
 export class AcmeManager {
-  /**
-   * @param {object} o {
-   *   cfg: () => ({ domain, altNames, email, directoryUrl, challenge, dnsProvider, dnsCredential, renewDaysBefore, acmePort }),
-   *   load: (name) => string|null,   save: (name, value) => boolean,   // 加密落盘由调用方负责
-   *   httpChallengeStore, log, now, sleep, fetchImpl,
-   *   onCert: ({certPem, keyPem, fingerprint, notAfter, source}) => void  // 热加载钩子
-   * }
-   */
+  
+
+
+
+
+
+
+
   constructor(o = {}) {
     this.cfg = o.cfg || (() => ({}));
     this.load = o.load || (() => null);
@@ -494,11 +494,11 @@ export class AcmeManager {
     this.timer = null;
   }
 
-  /** 恢复已签发的证书（启动时调用）。返回 null 表示还没有证书。 */
+  
   restore() {
     const certPem = this.load('acme.cert.pem');
-    // 证书私钥的落盘名是 acme.certkey.pem（见 certKeyPem()）；此前这里读 acme.key.pem ⇒ 恒为 null，
-    // 已签发的证书每次重启都恢复不出来，只能等下次续期。真实公共 CA + 重启的端到端测试抓到的。
+    
+    
     const keyPem = this.load('acme.certkey.pem');
     if (!certPem || !keyPem) return null;
     try {
@@ -533,14 +533,14 @@ export class AcmeManager {
     return k;
   }
 
-  /** 是否需要续期：没有证书，或剩余有效期少于 renewDaysBefore。 */
+  
   needsRenewal() {
     const days = Number(this.cfg().renewDaysBefore) > 0 ? Number(this.cfg().renewDaysBefore) : 30;
     if (!this.state.notAfter) return true;
     return (this.state.notAfter - this.now()) < days * 86400_000;
   }
 
-  /** 执行一次签发/续期。失败时抛错，但**不影响正在使用的证书**。 */
+  
   async renew() {
     if (this.state.inProgress) return { ok: false, error: 'already-in-progress' };
     const c = this.cfg();
@@ -582,7 +582,7 @@ export class AcmeManager {
     }
   }
 
-  /** 每 12 小时检查一次；需要续期才动手。 */
+  
   startScheduler(intervalMs = 12 * 3600_000) {
     this.stopScheduler();
     this.timer = setInterval(() => {
@@ -615,7 +615,7 @@ export class AcmeManager {
   }
 }
 
-/** HTTP-01 挑战存储：由 server.mjs 在 80 端口的请求处理器里查询。 */
+
 export function createHttpChallengeStore() {
   const m = new Map();
   return {

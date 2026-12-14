@@ -1,5 +1,4 @@
 #!/bin/sh
-# macOS 双击入口：后台启动 FWArmy 并打开管理页；数据在程序旁边的 data/。
 cd "$(dirname "$0")" || exit 1
 if [ ! -x ./FWArmy ]; then
   echo "FWArmy 不存在或没有执行权限：$(pwd)/FWArmy" >&2

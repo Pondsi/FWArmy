@@ -1,24 +1,24 @@
-/**
- * 把 dist/ 组装成可发布的平台包：
- *   node packaging/package.mjs --platform=win-x64 --dist=dist --out=out
- *
- * 只收程序文件与文档，绝不收 data/（凭据/统计/日志/secret.key）。产出：
- *   out/FWArmy-<version>-<platform>/
- *   out/FWArmy-<version>-<platform>.zip | .tar.gz
- *   out/FWArmy-<version>-<platform>.zip.sha256 | .tar.gz.sha256
- *   out/SHA256SUMS   （每种平台产物一行：<sha256>  <文件名>）
- *
- * 打包前强制校验（任何不一致直接报错退出，防止旧 dist 冒充新版本包）：
- *   package.json.version == dist/BUILD-INFO.txt 版本 == 二进制 --version
- *   dist/BUILD-INFO.txt 的 sha256 == 当前二进制实际哈希
- * 并从最终二进制重新生成/校验 BUILD-INFO（staging 内写入准确副本）。
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { packageFiles, SCREENSHOTS, SPONSOR_FILES } from './files.mjs';
+import { packageFiles } from './files.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (name, def) => {
@@ -51,11 +51,11 @@ const die = (msg) => {
 
 const sha256File = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
-/* ── 版本一致性硬门（R177f 防再发）──────────────────────────────────────────
- * 起因：0.8.5 的 CI 四平台全挂在 Installer smoke —— install.sh/install.ps1 的
- * **默认版本号**才是拼归档文件名用的，当时只改了注释里的示例 URL，默认值仍是
- * 0.8.4，于是构建产出 0.8.5、安装器去找 0.8.4，必然失败。本地门禁不跑安装器
- * 冒烟，所以漏到了 CI 才炸。这里在打包阶段就把所有版本位点对齐检查掉。 */
+
+
+
+
+
 {
   const readIf = (rel) => { const p = path.join(ROOT, rel); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null; };
   const checks = [];
@@ -89,18 +89,18 @@ const sha256File = (file) => crypto.createHash('sha256').update(fs.readFileSync(
   console.log(`版本一致性校验通过：${checks.length} 个位点均为 ${VERSION}`);
 }
 
-// ── R187：Windows 脚本编码硬门 ────────────────────────────────────────────
-// PowerShell 5.1 把**无 BOM 的 UTF-8** 按系统 ANSI（中文系统＝GBK）读。中文注释变乱码后，
-// GBK 双字节配对可能吞掉行尾/下一行，**破坏紧随其后的代码**。
-// 实测事故：install.ps1 第 90 行是中文注释、无 BOM，紧跟的 smoke test 语句被破坏 ⇒
-// $pSmoke 为 null ⇒ **安装其实成功却报 "installed binary cannot run"**，
-// 且**与安装路径是否含空格/中文无关**（纯 ASCII 路径同样失败）。
-// 规则：随产品发布的 .ps1/.bat/.cmd **要么纯 ASCII，要么带 UTF-8 BOM**。
-// （fwarmy-tray.ps1 含中文但带 BOM，合规；install.ps1 曾含中文且无 BOM，不合规。）
+
+
+
+
+
+
+
+
 {
   const bad = [];
-  // 只查**随产品发布的**脚本：仓库根一层的 .ps1/.bat/.cmd（install/tray/start/stop 等）
-  // 与 DIST 内的文件。**不扫 out/ 旧产物与 scripts/ 本地工装**（它们不发布）。
+  
+  
   const targets = [];
   for (const e of fs.readdirSync(ROOT, { withFileTypes: true })) {
     if (e.isFile() && /\.(ps1|psm1|psd1|bat|cmd)$/i.test(e.name)) targets.push(path.join(ROOT, e.name));
@@ -126,7 +126,7 @@ const sha256File = (file) => crypto.createHash('sha256').update(fs.readFileSync(
   console.log(`Windows 脚本编码校验通过：${targets.length} 个发布脚本均为纯 ASCII 或带 UTF-8 BOM`);
 }
 
-// ── 干净 staging：dist/data、server.log、secret.key 一律禁止 ──────────────
+
 if (fs.existsSync(path.join(DIST, 'data'))) {
   die(`发现 ${path.join(DIST, 'data')}（运行时数据）。打包禁止携带 data/；请先删除 dist/data 再打包。`);
 }
@@ -136,7 +136,7 @@ for (const forbidden of ['server.log', 'secret.key', 'credentials.json', 'config
   }
 }
 
-// ── 强制校验版本 / BUILD-INFO / 二进制哈希 ─────────────────────────────
+
 if (!fs.existsSync(BIN)) die('缺少二进制：' + BIN);
 const binHash = sha256File(BIN);
 
@@ -161,7 +161,7 @@ if (infoHash !== binHash) {
   die(`BUILD-INFO 的 sha256 与当前二进制不符：BUILD-INFO=${infoHash}，实际=${binHash}。旧 dist 不能冒充新版本包；请重新运行 node build-sea.mjs。`);
 }
 
-// 二进制 --version 必须可执行且版本一致（打包必须在目标平台上做）
+
 const ver = spawnSync(BIN, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
 if (ver.error) die('无法执行二进制 --version：' + String(ver.error.message || ver.error));
 const verText = String(ver.stdout || '') + String(ver.stderr || '');
@@ -179,10 +179,10 @@ console.log(JSON.stringify({
   buildInfo: 'consistent',
 }));
 
-// ── 组装白名单 ────────────────────────────────────────────────────────
+
 const files = packageFiles(PLATFORM);
 
-// 打包禁止携带的路径片段（staging 后再断言一次）
+
 const FORBIDDEN_NAME = /(^|[/\\])(data|server\.log|secret\.key|credentials\.json)$/i;
 
 fs.mkdirSync(OUT, { recursive: true });
@@ -209,21 +209,7 @@ fs.mkdirSync(path.join(stage, 'assets'), { recursive: true });
 fs.copyFileSync(logo, path.join(stage, 'assets', 'logo.svg'));
 const ico = path.join(DIST, 'assets', 'fwarmy.ico');
 if (fs.existsSync(ico)) fs.copyFileSync(ico, path.join(stage, 'assets', 'fwarmy.ico'));
-for (const f of SPONSOR_FILES) {
-  const src = path.join(DIST, f);
-  if (!fs.existsSync(src)) { console.error('缺少赞助图片：', src); process.exit(1); }
-  const dst = path.join(stage, f);
-  fs.mkdirSync(path.dirname(dst), { recursive: true });
-  fs.copyFileSync(src, dst);
-}
-// README/说明.md 引用的界面截图（英文/中文）
-for (const shot of SCREENSHOTS) {
-  const sp = path.join(DIST, 'assets', shot);
-  if (!fs.existsSync(sp)) { console.error('缺少 README 截图：', sp); process.exit(1); }
-  fs.copyFileSync(sp, path.join(stage, 'assets', shot));
-}
 
-// 从最终二进制重新写一份准确的 BUILD-INFO（staging 内；数值与二进制一致）
 const rebuiltInfo = [
   `# BUILD-INFO 由 build-sea.mjs 生成/更新；packaging/package.mjs 打包前强制校验并在此重写。`,
   `# 版本必须等于 package.json 与二进制 --version；sha256 必须等于二进制实际哈希。`,
@@ -237,7 +223,7 @@ const rebuiltInfo = [
 ].join('\n') + '\n';
 fs.writeFileSync(path.join(stage, 'BUILD-INFO.txt'), rebuiltInfo, 'utf8');
 
-// staging 干净断言：不得出现 data/、server.log、secret.key 等
+
 (function assertClean(dir) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, ent.name);
@@ -290,7 +276,7 @@ const size = fs.statSync(archive).size;
 const base = path.basename(archive);
 fs.writeFileSync(archive + '.sha256', `${hash}  ${base}\n`, 'utf8');
 
-// SHA256SUMS：与最终包一致，每种平台产物一行 <sha256>  <文件名>
+
 const sumsPath = path.join(OUT, 'SHA256SUMS');
 let sums = new Map();
 if (fs.existsSync(sumsPath)) {

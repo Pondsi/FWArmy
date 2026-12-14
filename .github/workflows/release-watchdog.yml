@@ -1,16 +1,5 @@
 name: release watchdog (bounded auto-retry)
 
-# ★R186 档三第三项：自动重触发，不需要人工去 Actions 页面点重跑。
-# 背景：任一平台 job 失败/被取消都会让 Publish 被跳过 ⇒
-# tag 推了但 Release 不存在。C 方案已让"等容量"在 run 内可达，本 watchdog 处理
-# "整个 run 已经结束但仍然没有 Release"的残留情况。
-#
-# 严格限界，避免无限重试烧 CI 分钟：
-#   - 只看最近 5 个 tag；
-#   - 只处理"最新 run 已 conclusion=failure 且该 tag 无 Release"；
-#   - 只处理 6 小时内的 run；
-#   - run_attempt >= 4 就不再重跑（改为人工介入）；
-#   - 每次 schedule 最多重跑 1 个 run。
 on:
   schedule:
     - cron: '*/30 * * * *'

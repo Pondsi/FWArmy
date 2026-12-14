@@ -1,27 +1,27 @@
-/**
- * 构建单文件 FWArmy（Node SEA）。
- *
- * 用法（在 fwarmy/ 下）：
- *   node build-sea.mjs              # 构建到 dist/ 并做一次启动冒烟
- *   node build-sea.mjs --skip-smoke # 只构建
- *   node build-sea.mjs --out=目录    # 指定输出目录
- *
- * 为什么必须“在目标系统上构建”：
- *   SEA 的做法是把一段 blob 注入到**当前 Node 可执行文件**里，所以 Windows 上只能产出 .exe，
- *   macOS 上只能产出 Mach-O，Linux 上只能产出 ELF；没有可靠的跨平台交叉注入。
- *   本脚本在 win32/darwin/linux 上都能跑；macOS 会自动 ad-hoc 签名（codesign --sign -）。
- *
- * 构建期需要联网下载两个构建工具（运行期完全不需要）：
- *   esbuild（把 ESM 打成 CJS 单文件）+ postject（把 blob 注入 Node 可执行文件）。
- * 版本固定，避免“今天能构建、明天不能”。
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { distFiles, SCREENSHOTS, SPONSOR_FILES } from './packaging/files.mjs';
+import { distFiles } from './packaging/files.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const BUILD = path.join(ROOT, '.build');
@@ -37,7 +37,7 @@ const PLATFORM = process.platform === 'win32' ? 'win-x64'
 
 const NPX = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 function run(cmd, args, opts = {}) {
-  // 只有 .cmd 需要 shell；node/codesign 直接用绝对路径 spawn，避免 "C:\Program Files" 被空格拆开
+  
   const needShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
   const r = spawnSync(cmd, args, { cwd: ROOT, stdio: 'inherit', shell: needShell, ...opts });
   if (r.error) throw r.error;
@@ -74,9 +74,9 @@ const seaConfig = {
   disableExperimentalSEAWarning: true,
   useSnapshot: false,
   useCodeCache: false,
-  assets: { 'admin.html': 'admin.html', 'logo.svg': 'assets/logo.svg', 'help.html': 'help.html', 'fwarmy-tray.ps1': 'fwarmy-tray.ps1' }, // R136：托盘脚本内嵌——旧目录自动更新上来时从 asset 提取，不再依赖目录文件
+  assets: { 'admin.html': 'admin.html', 'logo.svg': 'assets/logo.svg', 'help.html': 'help.html', 'fwarmy-tray.ps1': 'fwarmy-tray.ps1' }, 
 };
-// R135y：Windows 托盘模式——GUI 子系统（双击/start 无控制台窗口，托盘图标由 fwarmy-tray.ps1 提供；stdout 在管道重定向下仍可用）
+
 if (process.platform === 'win32') seaConfig.windowsSubsystem = 'windows';
 fs.writeFileSync(path.join(BUILD, 'sea-config.json'), JSON.stringify(seaConfig, null, 2));
 run(process.execPath, ['--experimental-sea-config', path.join(BUILD, 'sea-config.json')]);
@@ -88,7 +88,7 @@ const outExe = path.join(OUT, EXE);
 fs.rmSync(outExe, { force: true });
 fs.copyFileSync(process.execPath, outExe);
 if (process.platform === 'darwin') {
-  try { run('codesign', ['--remove-signature', outExe]); } catch { /* 未签名时忽略 */ }
+  try { run('codesign', ['--remove-signature', outExe]); } catch {  }
 }
 const postArgs = [outExe, 'NODE_SEA_BLOB', blobPath, '--sentinel-fuse', FUSE];
 if (process.platform === 'darwin') postArgs.push('--macho-segment-name', 'NODE_SEA');
@@ -115,11 +115,11 @@ if (process.platform === 'win32') {
   } catch (e) {
     throw new Error('Windows 图标注入失败（必须安装 resedit）：' + String((e && e.message) || e).slice(0, 160));
   }
-  // R143：PE Subsystem 改为 GUI(2)——sea-config 的 windowsSubsystem 不生效、postject@1.0.0-alpha.6 不支持参数，直接改字节（0.6.7 起产物一直是 Console，双击弹控制台）
+  
   try {
     const buf = fs.readFileSync(outExe);
     const peOff = buf.readUInt32LE(0x3C);
-    const subOff = peOff + 24 + 68; // OptionalHeader.Subsystem（PE32/PE32+ 通用偏移）
+    const subOff = peOff + 24 + 68; 
     const before = buf.readUInt16LE(subOff);
     buf.writeUInt16LE(2, subOff);
     fs.writeFileSync(outExe, buf);
@@ -138,13 +138,6 @@ for (const f of distFiles(PLATFORM)) {
   fs.copyFileSync(src, dst);
   if (process.platform !== 'win32' && (f.endsWith('.sh') || f.endsWith('.command'))) fs.chmodSync(dst, 0o755);
 }
-for (const f of SPONSOR_FILES) {
-  const src = path.join(ROOT, f);
-  if (!fs.existsSync(src)) continue;
-  const dst = path.join(OUT, f);
-  fs.mkdirSync(path.dirname(dst), { recursive: true });
-  fs.copyFileSync(src, dst);
-}
 const logoSrc = path.join(ROOT, 'assets', 'logo.svg');
 if (fs.existsSync(logoSrc)) {
   fs.mkdirSync(path.join(OUT, 'assets'), { recursive: true });
@@ -155,14 +148,10 @@ if (fs.existsSync(icoSrc)) {
   fs.mkdirSync(path.join(OUT, 'assets'), { recursive: true });
   fs.copyFileSync(icoSrc, path.join(OUT, 'assets', 'fwarmy.ico'));
 }
-for (const shot of SCREENSHOTS) {
-  const src = path.join(ROOT, 'assets', shot);
-  if (fs.existsSync(src)) { fs.mkdirSync(path.join(OUT, 'assets'), { recursive: true }); fs.copyFileSync(src, path.join(OUT, 'assets', shot)); }
-}
-// R132：把解压后的文件夹图标设为 logo（Windows 要求 desktop.ini 带 hidden+system 属性，脚本一次性完成）
+
 if (process.platform === 'win32') {
-  // R187：生成的 .bat **必须纯 ASCII**。cmd.exe 按 OEM 码页读 .bat，无 BOM 的 UTF-8 中文
-  // 会变乱码；在双字节 OEM 码页（如 CP936）下还可能吞掉行尾/下一行，破坏后续命令。
+  
+  
   const sfib = [
     '@echo off',
     'rem Set this folder icon to the FWArmy logo (Windows needs desktop.ini marked hidden+system).',
@@ -206,12 +195,12 @@ if (!SKIP_SMOKE) {
     let h = null;
     for (let i = 0; i < 80 && !h && !exited; i++) {
       await new Promise((r) => setTimeout(r, 100));
-      try { h = await (await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(500) })).json(); } catch { /* retry */ }
+      try { h = await (await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(500) })).json(); } catch {  }
     }
     if (!h || h.server !== 'fwarmy-relay') throw new Error('冒烟失败：单文件没有起来或健康检查不对');
     const page = await (await fetch(`http://127.0.0.1:${port}/`)).text();
     if (!/FWArmy/.test(page) || !/id="credTable"/.test(page)) throw new Error('冒烟失败：管理页没有正确内嵌');
-    /** 第 65 轮用户口径：首次启动**不自动生成**凭据，由管理页手动生成 */
+    
     const fr = await (await fetch(`http://127.0.0.1:${port}/api/admin/first-credential`)).json();
     if (!fr.ok || fr.pending !== false || fr.token) throw new Error('冒烟失败：首次启动不应自动生成凭据');
     const mk = await (await fetch(`http://127.0.0.1:${port}/api/admin/credentials`, {
@@ -224,10 +213,10 @@ if (!SKIP_SMOKE) {
     await fetch(`http://127.0.0.1:${port}/api/admin/shutdown`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     for (let i = 0; i < 50 && !exited; i++) await new Promise((r) => setTimeout(r, 100));
   } finally {
-    if (!exited) { try { child.kill(); } catch { /* noop */ } }
+    if (!exited) { try { child.kill(); } catch {  } }
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   console.log('冒烟通过：单文件启动、管理页、手动凭据（新限额字段）、关闭均正常');
 }
-if (!process.argv.includes('--keep-build')) { try { fs.rmSync(BUILD, { recursive: true, force: true }); } catch { /* noop */ } }
+if (!process.argv.includes('--keep-build')) { try { fs.rmSync(BUILD, { recursive: true, force: true }); } catch {  } }
 console.log(`完成：${outExe}`);
