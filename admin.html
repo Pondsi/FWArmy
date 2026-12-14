@@ -58,6 +58,12 @@ button:disabled{opacity:.45;cursor:not-allowed}
 button.sm{padding:5px 9px;font-size:12px}
 .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 .tablewrap{overflow:auto;border:1px solid var(--line);border-radius:8px}
+/* 只有"行数随数据变化"的列表才限高+滚动；固定行数的汇总表保持自然高度。 */
+.tablewrap.scroll{max-height:min(72vh,760px);overscroll-behavior:contain}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0 0 8px;color:var(--muted);font-size:12px;line-height:1.5}
+.legend span{white-space:nowrap}
+.legend b{color:var(--text);font-weight:600}
+.lazy-more{padding:8px;text-align:center;color:var(--muted);font-size:12px}
 .progress{width:100%;height:14px;background:#1a2230;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .progress-bar{height:100%;width:0;background:linear-gradient(90deg,#10b981,#22d3ee);transition:width .3s ease}
 table{border-collapse:collapse;width:100%;min-width:980px}
@@ -157,12 +163,13 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
   <div class="cards" id="cards"></div>
   <div class="panel">
     <h2 title="按本机时区累计；字节 = 信封上行 + 下行" data-i18n="ov.usage">用量汇总</h2>
+    <div id="totalLegend"></div>
     <div class="tablewrap"><table id="totalTable"></table></div>
   </div>
   <div class="panel">
     <h2 title="每条消息必须有 msgId；同一 msgId 24h 内最多放行 2 次，第 3 次/超 24h 丢弃并拉黑 30 天；中间节点改写 msgId 会验签失败" data-i18n="sec.title">消息安全</h2>
     <div class="cards" id="secCards"></div>
-    <div class="tablewrap"><table id="secTable"></table></div>
+    <div class="tablewrap scroll"><table id="secTable"></table></div>
     <div class="toolbar" data-i18n="sec.gc"><button id="secGc" title="清理过期的重放窗口与黑名单条目">清理过期条目</button><button class="danger sm" id="secClear" title="清空全部黑名单（需确认）" data-i18n="sec.clear">清空黑名单…</button></div>
     <div class="toolbar" style="margin-top:10px">
       <b data-i18n="sec.blTitle">黑名单条目（可逐条撤销）</b>
@@ -171,7 +178,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
       <select id="blOrigin" title="按来源筛选/批量清理：可只清掉某一来源（例如自动化测试）留下的条目，保留其余防护记录"></select>
       <button class="danger sm" id="blByOrigin" title="删除该来源的全部条目（需确认）" data-i18n="sec.blByOrigin">清理该来源…</button>
     </div>
-    <div class="tablewrap"><table id="blTable"></table></div>
+    <div class="tablewrap scroll"><table id="blTable"></table></div>
     <div class="toolbar"><button id="blPrev" data-i18n="sec.blPrev">上一页</button><span class="muted" id="blPage"></span><button id="blNext" data-i18n="sec.blNext">下一页</button></div>
   </div>
   <div class="panel">
@@ -182,7 +189,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
       <button id="refreshCreds" title="重新加载凭据列表" data-i18n="btn.refresh">刷新</button>
       <span class="muted" id="credCount"></span>
     </div>
-    <div class="tablewrap"><table id="credTable"></table></div>
+    <div class="tablewrap scroll"><table id="credTable"></table></div>
     <div class="toolbar" id="credPager"></div>
   </div>
   <div class="panel">
@@ -326,7 +333,8 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
       <span class="muted" id="exMsg"></span>
     </div>
     <div class="cards" id="exOutCards"></div>
-    <div class="tablewrap"><table id="exOutTable"></table></div>
+    <div class="tablewrap scroll"><table id="exOutTable"></table></div>
+    <div id="exOutLegend"></div>
     <div class="tablewrap" style="margin-top:10px"><table id="exOutTotals"></table></div>
   </div>
 </section>
@@ -345,9 +353,10 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
       <div id="exInPortWarn" class="hint" style="margin:0;color:var(--danger,#c0392b)" hidden></div>
     </div>
     <div class="hint" id="exAddrHint" title="凭据里已包含生成的地址与端口；凭据端口必须在本机监听集合内，否则强制禁止"></div>
-    <div class="tablewrap" style="margin-bottom:10px"><table id="exInCredTable"></table></div>
+    <div class="tablewrap scroll" style="margin-bottom:10px"><table id="exInCredTable"></table></div>
     <div class="cards" id="exInCards"></div>
-    <div class="tablewrap"><table id="exInTable"></table></div>
+    <div class="tablewrap scroll"><table id="exInTable"></table></div>
+    <div id="exInLegend"></div>
     <div class="tablewrap" style="margin-top:10px"><table id="exInTotals"></table></div>
   </div>
 
@@ -388,7 +397,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
   </div>
   <div class="panel">
     <h2 title="当前活动的隧道；帧内容不可见，只有连接与流量元数据" data-i18n="tn.active">活动隧道</h2>
-    <div class="tablewrap"><table id="tnTable"></table></div>
+    <div class="tablewrap scroll"><table id="tnTable"></table></div>
     <div class="cards" id="tnStats" style="margin-top:12px"></div>
     <div class="hint" id="tnFoot"></div>
   </div>
@@ -424,7 +433,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
   </div>
   <div class="panel">
     <h2 title="路由表里最近的节点；客户端注册到本机时会把「该客户端所在中继站 = 本站」签名发布到 DHT（10 分钟保鲜，离线约 30 分钟过期），其它站投递失败时据此定位" data-i18n="dht.contacts">DHT 对端（contacts）</h2>
-    <div class="tablewrap"><table id="dhtTable"></table></div>
+    <div class="tablewrap scroll"><table id="dhtTable"></table></div>
   </div>
 </section>
 
@@ -479,7 +488,7 @@ pre.log{background:#0b0f13;border:1px solid var(--line);border-radius:8px;paddin
       </select>
       <button class="primary" id="ptAdd" title="按所选协议添加新端口（TCP 立即监听；UDP 由 DHT 使用）" data-i18n="ports.add">添加新的端口</button>
     </div>
-    <div class="tablewrap"><table id="ptTable"></table></div>
+    <div class="tablewrap scroll"><table id="ptTable"></table></div>
     <div class="hint" id="ptEntryHint"></div>
   </div>
 </section>
@@ -751,6 +760,7 @@ const I18N = {
 'sec.blTitle':'黑名单条目（可逐条撤销）','sec.blByOrigin':'清理该来源…','sec.blPrev':'上一页','sec.blNext':'下一页','sec.blCount':'共 {n} 条','sec.blPickOrigin':'选择要清理的来源…','sec.blNoOrigin':'（无来源）','sec.blKey':'消息键','sec.blReason':'原因','sec.blOrigin':'来源','sec.blHits':'命中','sec.blFirst':'首次','sec.blLast':'最近','sec.blDel':'撤销','sec.blEmpty':'黑名单为空','sec.blWarnDel':'撤销后该消息会重新被接受（重放防护对它失效）。确定撤销 {k}？','sec.blWarnOrigin':'将删除来源「{o}」的全部 {n} 条黑名单记录，这些消息会重新被接受。确定？','sec.blToastDel':'已撤销 {n} 条','sec.blLoadFail':'读取黑名单失败：','sec.blBadKey':'消息键格式非法，无法撤销',
 'modal.ok':'我已保存',
 'tbl.type':'类型','tbl.desc':'说明','tbl.lastUse':'最近使用','tbl.transport':'传输','tbl.lastTest':'最近测试','tbl.range':'范围','tbl.up':'上行','tbl.down':'下行','tbl.sum':'合计','tbl.relayed':'转发','tbl.delivered':'投递','tbl.offline':'离线','tbl.msgId':'消息 ID','tbl.origin':'来源','tbl.fail':'失败','tbl.lastAtTime':'最近时间','tbl.successFail':'成功/失败',
+'lg.hint':'每列含义（悬停任意数字可看精确值）','lg.range':'范围＝按本机时区累计','lg.req':'请求＝有效凭据的业务请求数（含被拒与失败）','lg.up':'上行＝本站收到的信封字节','lg.down':'下行＝被客户端取走的信封字节','lg.sum':'合计＝上行＋下行','lg.relayed':'转发＝经本站中转的请求数','lg.delivered':'投递＝成功入队或送达','lg.rejected':'拒绝＝超限/重复/被禁等','lg.offline':'离线＝收件人不在线','lg.bytes':'流量＝本轮入站＋出站信封字节','lg.success':'成功＝对端确认排队','lg.result':'最近结果＝最近一次尝试的结论','lg.autoUnit':'单位随数值自动放大（B→KB→…→QB），不会出现表格被大数字撑破','lazy.more':'还有 {n} 行，继续向下滚动加载',
 'st.errDetail':'异常','st.portNotCfg':'端口未配置','st.portListening':'端口监听中','st.portPaused':'端口暂停','st.portError':'端口异常','st.portOk':'端口可用','st.pinned':'指纹固定','st.untrusted':'未信任','st.plaintext':'明文','st.caVerify':'CA 验证','st.autoFallback':'自动兜底','st.addrFromCred':'地址来自凭证','st.manual':'手动','st.entry':'入口','st.mobile':'手机专用','st.plainHttp':'明文 HTTP',
 'btn.change':'更改','btn.pause':'暂停','btn.resume':'启用','btn.force':'强制启用','btn.remove':'删除',
 'ports.entryNote':'管理入口端口（不可暂停/删除，仅可更改）','ports.mobileNote':'手机 Web 专用端口（固定保留・不可删除/停用・默认开启・允许 ws:// 明文，无需证书）','ports.entryHint':'当前管理入口：{u}——更改后下次访问用新端口；旧端口继续作为普通业务端口监听。',
@@ -795,6 +805,7 @@ const I18N = {
 'sec.blTitle':'Blacklist entries (revocable one by one)','sec.blByOrigin':'Clear this origin…','sec.blPrev':'Previous','sec.blNext':'Next','sec.blCount':'{n} entries','sec.blPickOrigin':'Pick an origin to clear…','sec.blNoOrigin':'(no origin)','sec.blKey':'Message key','sec.blReason':'Reason','sec.blOrigin':'Origin','sec.blHits':'Hits','sec.blFirst':'First seen','sec.blLast':'Last seen','sec.blDel':'Revoke','sec.blEmpty':'Blacklist is empty','sec.blWarnDel':'Revoking lets this message be accepted again (replay protection no longer applies to it). Revoke {k}?','sec.blWarnOrigin':'This deletes all {n} blacklist entries from origin "{o}"; those messages will be accepted again. Continue?','sec.blToastDel':'Revoked {n} entries','sec.blLoadFail':'Failed to load blacklist: ','sec.blBadKey':'Malformed message key; cannot revoke',
 'modal.ok':'I have saved',
 'tbl.type':'Type','tbl.desc':'Notes','tbl.lastUse':'Last used','tbl.transport':'Transport','tbl.lastTest':'Last test','tbl.range':'Scope','tbl.up':'Up','tbl.down':'Down','tbl.sum':'Total','tbl.relayed':'Relayed','tbl.delivered':'Delivered','tbl.offline':'Offline','tbl.msgId':'Message ID','tbl.origin':'Origin','tbl.fail':'Failed','tbl.lastAtTime':'Last seen','tbl.successFail':'OK/Fail',
+'lg.hint':'Column meanings (hover any number for the exact value)','lg.range':'Scope = cumulative in this machine local time','lg.req':'Requests = business requests from valid credentials (including rejected and failed)','lg.up':'Up = envelope bytes received by this relay','lg.down':'Down = envelope bytes taken by clients','lg.sum':'Total = up + down','lg.relayed':'Relayed = requests passed through this relay','lg.delivered':'Delivered = queued or handed over','lg.rejected':'Rejected = over limit / duplicate / banned','lg.offline':'Offline = recipient not present','lg.bytes':'Bytes = inbound + outbound envelope bytes','lg.success':'OK = peer confirmed queued','lg.result':'Last result = outcome of the most recent attempt','lg.autoUnit':'Units scale automatically (B→KB→…→QB) so large numbers cannot break the table','lazy.more':'{n} more rows — keep scrolling to load',
 'st.errDetail':'Error','st.portNotCfg':'Port not configured','st.portListening':'Port listening','st.portPaused':'Port paused','st.portError':'Port error','st.portOk':'Port OK','st.pinned':'Pinned','st.untrusted':'Untrusted','st.plaintext':'Plaintext','st.caVerify':'CA verified','st.autoFallback':'Auto fallback','st.addrFromCred':'Address from credential','st.manual':'Manual','st.entry':'Entry','st.mobile':'Phone','st.plainHttp':'Plain HTTP',
 'btn.change':'Change','btn.pause':'Pause','btn.resume':'Enable','btn.force':'Force enable','btn.remove':'Delete',
 'ports.entryNote':'Admin entry port (cannot pause/delete; change number only)','ports.mobileNote':'Dedicated phone-web port (reserved; cannot delete or pause; on by default; allows plaintext ws://, no certificate needed)','ports.entryHint':'Current admin entry: {u} — next visit uses the new port; the old port keeps listening as a normal business port.',
@@ -1566,14 +1577,41 @@ function applyThTitles() {
 new MutationObserver(applyThTitles).observe(document.documentElement, { childList: true, subtree: true });
 applyThTitles();
 const num = (n) => Number(n || 0).toLocaleString('zh-CN');
+// 字节单位：一路到 QB。累计值按 1 GB/s 连续写 1000 年也只有约 31 EB，
+// 到 QB（2^100 B）留了十几个数量级的余量，不会出现"TB 不够用"。
+const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB', 'RB', 'QB'];
 const fmtBytes = (n) => {
   n = Number(n) || 0;
-  if (n < 1024) return n + ' B';
-  const u = ['KB', 'MB', 'GB', 'TB', 'PB'];
-  let i = -1;
-  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
-  return n.toFixed(n >= 100 ? 0 : n >= 10 ? 1 : 2) + ' ' + u[i];
+  if (!Number.isFinite(n)) return '—';
+  if (Math.abs(n) < 1024) return n + ' B';
+  const sign = n < 0 ? '-' : '';
+  n = Math.abs(n);
+  let i = 0;
+  while (n >= 1024 && i < BYTE_UNITS.length - 1) { n /= 1024; i++; }
+  return sign + (n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)) + ' ' + BYTE_UNITS[i];
 };
+/** 精确字节数（放 title，鼠标悬停可看原值）。 */
+const exBytes = (n) => Number(n || 0).toLocaleString('zh-CN') + ' B';
+/** 计数自适应单位：万/亿/万亿（英文 K/M/B/T）。累计值再大也不会撑破单元格。 */
+const CN_CNT = [[1e12, '万亿'], [1e8, '亿'], [1e4, '万']];
+const EN_CNT = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
+const cnt = (n) => {
+  const v0 = Number(n) || 0;
+  if (!Number.isFinite(v0)) return '—';
+  const units = LANG === 'en-US' ? EN_CNT : CN_CNT;
+  for (const [base, u] of units) {
+    if (Math.abs(v0) >= base) {
+      const v = v0 / base;
+      return (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)) + u;
+    }
+  }
+  return v0.toLocaleString(LANG === 'en-US' ? 'en-US' : 'zh-CN');
+};
+/** 精确计数（放 title）。 */
+const exCount = (n) => Number(n || 0).toLocaleString('zh-CN');
+/** 带单位的用量单元格：主行次数、次行流量，全部带单位与悬停原值。 */
+const useCell = (b) => `<div class="cell-main" title="请求 ${exCount(b.requests)} 次">${cnt(b.requests)} ${_t('card.times')}</div>`
+  + `<div class="cell-sub" title="流量 ${exBytes(b.bytes)}">${fmtBytes(b.bytes)}</div>`;
 const fmtDur = (sec) => {
   sec = Math.max(0, Math.floor(Number(sec) || 0));
   const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
@@ -1707,7 +1745,7 @@ document.addEventListener('click', (ev) => {
   switchTab(g.dataset.goto);
 });
 function usageCell(b) {
-  return `<div class="cell-main">${num(b.requests)} ${_t('card.times')}</div><div class="cell-sub">${fmtBytes(b.bytes)}</div>`;
+  return useCell(b);
 }
 function limText(c) {
   const e = c.effective;
@@ -1766,10 +1804,11 @@ function render() {
     rf.innerHTML = fp ? `${_t('fp.label')} ${clipFull(fp, 16)}` : _t('fp.none');
   }
 
+  const tl = $('#totalLegend'); if (tl) tl.innerHTML = useLegend('relay');
   $('#totalTable').innerHTML =
-    `<tr>${_t('tbl.range')}${_t('tbl.requests')}${_t('tbl.up')}${_t('tbl.down')}${_t('tbl.sum')}${_t('tbl.relayed')}${_t('tbl.delivered')}${_t('tbl.rejected')}${_t('tbl.offline')}</tr>` +
+    `<tr><th>${_t('tbl.range')}</th><th>${_t('tbl.requests')}</th><th>${_t('tbl.up')}</th><th>${_t('tbl.down')}</th><th>${_t('tbl.sum')}</th><th>${_t('tbl.relayed')}</th><th>${_t('tbl.delivered')}</th><th>${_t('tbl.rejected')}</th><th>${_t('tbl.offline')}</th></tr>` +
     [[_t('tbl.today'), t.today], [_t('tbl.month'), t.month], [_t('card.year'), t.year], [_t('tbl.total'), t]].map(([k, b]) =>
-      `<tr><td>${k}</td><td class="num">${num(b.requests)}</td><td class="num">${fmtBytes(b.bytesIn)}</td><td class="num">${fmtBytes(b.bytesOut)}</td><td class="num">${fmtBytes(b.bytes)}</td><td class="num">${num(b.relayed)}</td><td class="num">${num(b.delivered)}</td><td class="num">${num(b.rejected)}</td><td class="num">${num(b.offline)}</td></tr>`).join('');
+      `<tr><td>${k}</td><td class="num" title="请求 ${exCount(b.requests)} 次">${cnt(b.requests)}</td><td class="num" title="上行 ${exBytes(b.bytesIn)}">${fmtBytes(b.bytesIn)}</td><td class="num" title="下行 ${exBytes(b.bytesOut)}">${fmtBytes(b.bytesOut)}</td><td class="num" title="合计 ${exBytes(b.bytes)}">${fmtBytes(b.bytes)}</td><td class="num" title="转发 ${exCount(b.relayed)} 次">${cnt(b.relayed)}</td><td class="num" title="投递 ${exCount(b.delivered)} 次">${cnt(b.delivered)}</td><td class="num" title="拒绝 ${exCount(b.rejected)} 次">${cnt(b.rejected)}</td><td class="num" title="离线 ${exCount(b.offline)} 次">${cnt(b.offline)}</td></tr>`).join('');
 
   const ov = S.perCredential.map((c) =>
     `<tr><td>${esc(c.name)}</td><td>${c.disabled ? _t('card.disabled') : _t('st.valid')}</td><td class="num">${num(c.speed.reqPerMin)} ${_t('card.perMin')}<div class="cell-sub">${fmtBytes(c.speed.bytesPerMin)}/min</div></td><td>${usageCell(c.today)}</td><td>${usageCell(c.month)}</td><td>${usageCell(c.year)}</td><td>${usageCell(c.total)}</td><td class="num">${num(c.peakPerMin)}</td><td>${limText(c)}</td><td class="muted">${fmtTime(c.lastUsed)}</td></tr>`).join('');
@@ -1777,7 +1816,7 @@ function render() {
   // R134：与 F中继相同的列表格式——名称 / 标识（中间+末尾）/ 端口 / 状态 / 请求 / 最近使用 / 操作
   const lp = S.listeningPorts || [];
   $('#credTable').innerHTML =
-    `<tr>${_t('tbl.name')}${_t('tbl.masked')}${_t('tbl.port')}${_t('tbl.status')}${_t('tbl.requests')}${_t('tbl.lastUse')}${_t('tbl.actions')}</tr>` +
+    `<tr><th>${_t('tbl.name')}</th><th>${_t('tbl.masked')}</th><th>${_t('tbl.port')}</th><th>${_t('tbl.status')}</th><th>${_t('tbl.requests')}</th><th>${_t('tbl.lastUse')}</th><th>${_t('tbl.actions')}</th></tr>` +
     (S.perCredential.map((c) =>
       `<tr><td>${esc(c.name)}<div class="cell-sub">${c.endpoint ? _t('cred.endpoint') + ' ' + esc(c.endpoint.host) + ':' + c.endpoint.port : _t('cred.noEndpoint')}</div></td>` +
       // R153：内置公用凭据明文显示（截断+点击弹窗看完整/复制）；自创凭据仍只显示标识（不可回看明文）
@@ -1812,7 +1851,7 @@ function render() {
   ].map(([k, v, s, h]) => `<div class="card"><div class="k">${k}</div><div class="v">${esc(v)}</div><div class="s">${h ? s : esc(s)}</div></div>`).join('');
   const recent = (SEC && SEC.blacklist && SEC.blacklist.recent) || [];
   $('#secTable').innerHTML =
-    `<tr>${_t('tbl.msgId')}${_t('tbl.reason')}${_t('tbl.hits')}${_t('tbl.firstAt')}${_t('tbl.lastAt')}${_t('tbl.origin')}</tr>` +
+    `<tr><th>${_t('tbl.msgId')}</th><th>${_t('tbl.reason')}</th><th>${_t('tbl.hits')}</th><th>${_t('tbl.firstAt')}</th><th>${_t('tbl.lastAt')}</th><th>${_t('tbl.origin')}</th></tr>` +
     (recent.map((b) => `<tr><td><code>${clipFull(b.key, 16)}</code></td><td>${esc(b.reason)}</td><td class="num">${num(b.hits)}</td><td class="muted">${fmtTime(b.firstAt)}</td><td class="muted">${fmtTime(b.lastAt)}</td><td class="muted">${esc(b.origin || '—')}</td></tr>`).join('')
       || `<tr><td colspan="6" class="empty">${_t('sec.emptyBlacklist')}</td></tr>`);
   if (!cfgDirty) fillCfg();
@@ -2250,7 +2289,7 @@ async function loadPorts() {
 function renderPorts() {
   if (!P) return;
   $('#ptTable').innerHTML =
-    `<tr>${_t('tbl.port')}${_t('tbl.type')}${_t('tbl.status')}${_t('tbl.creds')}${_t('tbl.desc')}${_t('tbl.actions')}</tr>` +
+    `<tr><th>${_t('tbl.port')}</th><th>${_t('tbl.type')}</th><th>${_t('tbl.status')}</th><th>${_t('tbl.creds')}</th><th>${_t('tbl.desc')}</th><th>${_t('tbl.actions')}</th></tr>` +
     (P.items.map((it) => {
       const stTag = it.status === 'listening' ? `<span class="pill ok">${_t('card.listening')}</span>`
         : it.status === 'paused' ? `${_t('card.paused')}` // R138：暂停 = 无外框，默认浅色字
@@ -2652,12 +2691,72 @@ function exCards(side) {
   ].map(([k, v, s]) => `<div class="card"><div class="k">${k}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join('');
 }
 function exTotalsTable(side) {
-  const row = (k, b) => `<tr><td>${k}</td><td class="num">${num(b.requests)}</td><td class="num">${fmtBytes(b.bytes)}</td><td class="num">${num(b.delivered)}</td><td class="num">${num(b.rejected)}</td><td class="num">${num(b.offline)}</td><td class="muted">${esc(side.lastResult || '—')}</td></tr>`;
-  return `<tr>${_t('tbl.range')}${_t('tbl.requests')}${_t('tbl.bytes')}${_t('tbl.success')}${_t('tbl.rejected')}${_t('tbl.offline')}${_t('tbl.result')}</tr>`
+  // 每列都有图例说明（见 useLegend），数字带自适应单位与悬停精确值。
+  const row = (k, b) => `<tr><td>${k}</td>`
+    + `<td class="num" title="请求 ${exCount(b.requests)} 次">${cnt(b.requests)}</td>`
+    + `<td class="num" title="流量 ${exBytes(b.bytes)}">${fmtBytes(b.bytes)}</td>`
+    + `<td class="num" title="成功 ${exCount(b.delivered)} 次">${cnt(b.delivered)}</td>`
+    + `<td class="num" title="拒绝 ${exCount(b.rejected)} 次">${cnt(b.rejected)}</td>`
+    + `<td class="num" title="离线 ${exCount(b.offline)} 次">${cnt(b.offline)}</td>`
+    + `<td class="muted">${esc(side.lastResult || '—')}</td></tr>`;
+  return `<tr><th>${_t('tbl.range')}</th><th>${_t('tbl.requests')}</th><th>${_t('tbl.bytes')}</th><th>${_t('tbl.success')}</th><th>${_t('tbl.rejected')}</th><th>${_t('tbl.offline')}</th><th>${_t('tbl.result')}</th></tr>`
     + row(_t('tbl.today'), side.today) + row(_t('tbl.month'), side.month) + row(_t('tbl.total'), side.total);
 }
+/** 用量汇总图例：把每一列的算法与单位写清楚（不再只有悬停标题）。
+ *  ★必须用字面量键调用：多语言门禁会扫描源码文本（含注释），
+ *  注释里也不要出现「下划线t + 括号 + 字符串」的形态，否则会被当成真实调用点。 */
+function useLegend(kind) {
+  if (kind === 'relay') {
+    return `<div class="legend"><span><b>${_t('lg.hint')}</b></span>`
+      + `<span>${_t('lg.range')}</span><span>${_t('lg.req')}</span><span>${_t('lg.up')}</span>`
+      + `<span>${_t('lg.down')}</span><span>${_t('lg.sum')}</span><span>${_t('lg.relayed')}</span>`
+      + `<span>${_t('lg.delivered')}</span><span>${_t('lg.rejected')}</span><span>${_t('lg.offline')}</span>`
+      + `<span>${_t('lg.autoUnit')}</span></div>`;
+  }
+  return `<div class="legend"><span><b>${_t('lg.hint')}</b></span>`
+    + `<span>${_t('lg.range')}</span><span>${_t('lg.req')}</span><span>${_t('lg.bytes')}</span>`
+    + `<span>${_t('lg.success')}</span><span>${_t('lg.rejected')}</span><span>${_t('lg.offline')}</span>`
+    + `<span>${_t('lg.result')}</span><span>${_t('lg.autoUnit')}</span></div>`;
+}
+/* 长列表懒加载：先渲染一批，滚到底再追加，避免上千行一次性建 DOM 卡死页面。
+   滚动监听挂在 .tablewrap 上；每次重渲染先把上一次的监听摘掉，避免叠加。 */
+const LAZY_CHUNK = 120;
+function renderLazyTable(tableEl, headerHtml, rowHtmlList, emptyHtml) {
+  if (!tableEl) return;
+  const wrap = tableEl.parentElement;
+  if (wrap && wrap.__lazyScroll) { wrap.removeEventListener('scroll', wrap.__lazyScroll); wrap.__lazyScroll = null; }
+  const oldMore = wrap && wrap.querySelector(':scope > .lazy-more');
+  if (oldMore) oldMore.remove();
+  const rows = rowHtmlList || [];
+  if (!rows.length) { tableEl.innerHTML = headerHtml + (emptyHtml || ''); return; }
+  let shown = 0;
+  tableEl.innerHTML = headerHtml;
+  const more = document.createElement('div');
+  more.className = 'lazy-more';
+  const append = (n) => {
+    const end = Math.min(rows.length, shown + n);
+    tableEl.insertAdjacentHTML('beforeend', rows.slice(shown, end).join(''));
+    shown = end;
+    if (shown >= rows.length) {
+      more.remove();
+      if (wrap && wrap.__lazyScroll) { wrap.removeEventListener('scroll', wrap.__lazyScroll); wrap.__lazyScroll = null; }
+      return;
+    }
+    more.textContent = _t('lazy.more').replace('{n}', exCount(rows.length - shown));
+  };
+  append(LAZY_CHUNK);
+  if (shown < rows.length && wrap) {
+    wrap.insertAdjacentElement('beforeend', more);
+    const onScroll = () => {
+      if (wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 240) append(LAZY_CHUNK);
+    };
+    wrap.__lazyScroll = onScroll;
+    wrap.addEventListener('scroll', onScroll, { passive: true });
+  }
+}
 function exPeerUsage(side) {
-  return `<div class="cell-main">${num(side.today.requests)} 次</div><div class="cell-sub">${fmtBytes(side.today.bytes)}</div>`;
+  return `<div class="cell-main" title="请求 ${exCount(side.today.requests)} 次">${cnt(side.today.requests)} ${_t('card.times')}</div>`
+    + `<div class="cell-sub" title="流量 ${exBytes(side.today.bytes)}">${fmtBytes(side.today.bytes)}</div>`;
 }
 function tlsTag(p) {
   const t = p.tls || {};
@@ -2675,9 +2774,10 @@ function renderExpand() {
       : '本站 TLS 指纹：—（TLS 未启用）';
   }
   $('#exOutCards').innerHTML = exCards(E.stats.outbound);
+  const xol = $('#exOutLegend'); if (xol) xol.innerHTML = useLegend('expand');
   $('#exOutTotals').innerHTML = exTotalsTable(E.stats.outbound);
   $('#exOutTable').innerHTML =
-    `<tr>${_t('tbl.name')}${_t('tbl.transport')}${_t('tbl.status')}${_t('tbl.today')}${_t('tbl.month')}${_t('tbl.total')}${_t('tbl.successFail')}${_t('tbl.result')}${_t('tbl.lastTest')}${_t('tbl.actions')}</tr>` +
+    `<tr><th>${_t('tbl.name')}</th><th>${_t('tbl.transport')}</th><th>${_t('tbl.status')}</th><th>${_t('tbl.today')}</th><th>${_t('tbl.month')}</th><th>${_t('tbl.total')}</th><th>${_t('tbl.successFail')}</th><th>${_t('tbl.result')}</th><th>${_t('tbl.lastTest')}</th><th>${_t('tbl.actions')}</th></tr>` +
     (E.outbound.map((p) => {
       const st = p.stats;
       const ok = st.total.delivered || 0;
@@ -2697,6 +2797,7 @@ function renderExpand() {
 
   const inb = E.inbound;
   $('#exInCards').innerHTML = exCards(E.stats.inbound);
+  const xil = $('#exInLegend'); if (xil) xil.innerHTML = useLegend('expand');
   $('#exInTotals').innerHTML = exTotalsTable(E.stats.inbound);
   const creds = inb.credentials || [];
   const expText = (c) => {
@@ -2713,7 +2814,7 @@ function renderExpand() {
       : `<code>${p}</code> <span class="tag off" title="本机监听端口：${esc(lp || '无')}；该端口未在本机监听，此凭据被强制禁止，对方无法连接">端口不可用，请在<a href="#" data-goto="ports">端口</a>中设置</span>`;
   };
   $('#exInCredTable').innerHTML =
-    `<tr>${_t('tbl.name')}${_t('tbl.masked')}${_t('tbl.port')}${_t('tbl.status')}${_t('tbl.expire')}${_t('tbl.requests')}${_t('tbl.lastUse')}${_t('tbl.result')}${_t('tbl.actions')}</tr>` +
+    `<tr><th>${_t('tbl.name')}</th><th>${_t('tbl.masked')}</th><th>${_t('tbl.port')}</th><th>${_t('tbl.status')}</th><th>${_t('tbl.expire')}</th><th>${_t('tbl.requests')}</th><th>${_t('tbl.lastUse')}</th><th>${_t('tbl.result')}</th><th>${_t('tbl.actions')}</th></tr>` +
     (creds.map((c) => `<tr><td>${esc(c.name)}</td><td><code>${esc(c.masked || '—')}</code></td>` +
       `<td>${portCell(c)}</td>` +
       `<td>${c.disabled ? _t('card.disabled') : _t('st.valid')}</td>` +
@@ -2726,7 +2827,7 @@ function renderExpand() {
       || `<tr><td colspan="9" class="empty">还没有接入凭据。点「生成接入凭据」。</td></tr>`);
   const src = Object.entries(inb.sources || {}).sort((a, b) => (b[1].lastAt || 0) - (a[1].lastAt || 0));
   $('#exInTable').innerHTML =
-    `<tr>${_t('tbl.origin')}${_t('tbl.requests')}${_t('tbl.bytes')}${_t('tbl.success')}${_t('tbl.fail')}${_t('tbl.result')}${_t('tbl.lastAtTime')}</tr>` +
+    `<tr><th>${_t('tbl.origin')}</th><th>${_t('tbl.requests')}</th><th>${_t('tbl.bytes')}</th><th>${_t('tbl.success')}</th><th>${_t('tbl.fail')}</th><th>${_t('tbl.result')}</th><th>${_t('tbl.lastAtTime')}</th></tr>` +
     (src.map(([k, s]) => `<tr><td><code>${esc(k)}</code></td><td class="num">${num(s.total.requests)}</td><td class="num">${fmtBytes(s.total.bytes)}</td>` +
       `<td class="num">${num(s.total.delivered)}</td><td class="num">${num((s.total.rejected || 0) + (s.total.offline || 0))}</td>` +
       `<td class="muted">${esc(s.lastResult || '—')}</td><td class="muted">${s.lastAt ? fmtTime(s.lastAt) : '—'}</td></tr>`).join('')
@@ -2793,10 +2894,10 @@ function renderDht() {
   $('#dhtAnchorList').innerHTML = (d.anchors || []).length
     ? '<div class="anchor-list">' + (d.anchors || []).map((a) => `<div class="anchor-item"><code>${esc(a.host)}:${a.port}</code><button class="sm danger" data-dht-del-anchor="${esc(a.host + ':' + a.port)}">删除</button></div>`).join('') + '</div>'
     : '<span class="muted">（无手动锚点）</span>';
-  $('#dhtTable').innerHTML =
-    `<tr>${_t('tbl.nodeId')}${_t('tbl.address')}${_t('tbl.fp')}${_t('tbl.lastSeen')}</tr>` +
-    ((d.contactsList || []).map((c) => `<tr><td><code>${clipFull(c.id, 16)}</code></td><td><code>${esc(c.host)}:${c.port}</code></td><td class="muted">${c.zhiWen ? clipFull(c.zhiWen, 16) : '—'}</td><td class="muted">${fmtTime(c.lastSeen)}</td></tr>`).join('')
-      || `<tr><td colspan="4" class="empty">还没有对端。配置锚点后本机会引导入网；无锚点时只监听、等待被引导。</td></tr>`);
+  renderLazyTable($('#dhtTable'),
+    `<tr><th>${_t('tbl.nodeId')}</th><th>${_t('tbl.address')}</th><th>${_t('tbl.fp')}</th><th>${_t('tbl.lastSeen')}</th></tr>`,
+    (d.contactsList || []).map((c) => `<tr><td><code>${clipFull(c.id, 16)}</code></td><td><code>${esc(c.host)}:${c.port}</code></td><td class="muted">${c.zhiWen ? clipFull(c.zhiWen, 16) : '—'}</td><td class="muted">${fmtTime(c.lastSeen)}</td></tr>`),
+    `<tr><td colspan="4" class="empty">还没有对端。配置锚点后本机会引导入网；无锚点时只监听、等待被引导。</td></tr>`);
   $('#dhtHint').textContent = d.lastError
     ? '最近错误：' + d.lastError
     : ''; // R135k：静态说明移入帮助文档与气泡（DHT 标题/按钮 title 已含要点）
