@@ -1,4 +1,4 @@
-Pondsi Attribution License
+Pondsi Attribution License (with Anthropic Exclusion)
 
 Copyright (c) 2026 Pondsi
 
@@ -7,7 +7,7 @@ of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
 to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following single condition:
+furnished to do so, subject to the following conditions:
 
 1. ATTRIBUTION TO PONDSI. Every use of this source code, in whole or in part
    — the original version, any modified version, derivative works, and even
@@ -15,8 +15,55 @@ furnished to do so, subject to the following single condition:
    (distributed to others) — must credit Pondsi as the original author in a
    manner reasonably visible to recipients (for example in the README, the
    documentation, the about screen, the package metadata, or source file
-   headers). No other restriction applies: a repository link, retention of
-   this full license text, and any specific form of notice are NOT required.
+   headers).
+
+2. INCLUDE THIS LICENSE. Any project, product, repository, distribution, or
+   other work that uses, copies, modifies, adapts, merges, publishes,
+   distributes, sublicenses, or otherwise exploits the Software in whole or
+   in part — including any variant, modified version, derivative work,
+   branch, fork, or transformation of it — must include this license text,
+   unmodified and in full, and must keep these conditions in effect for the
+   Software and for every variant or derivative. You may license your own
+   original work under other terms of your choice, but such terms must not
+   conflict with, weaken, or create a loophole in this license. Any term
+   that does so is void to the extent of the conflict, and this license
+   continues to govern the Software and all uses of it.
+
+3. EXCLUSION OF ANTHROPIC AND CLAUDE. No license, permission, or
+   authorization of any kind is granted under this license to:
+   (a) Anthropic, PBC, or any of its affiliates, subsidiaries, parent
+       companies, successors, or any entity that controls, is controlled by,
+       or is under common control with any of them (collectively the
+       "Anthropic Entities"); or
+   (b) any product, service, model, or tool branded, named, or operated under
+       "Claude", including Claude products and services offered by any
+       Anthropic Entity (collectively the "Claude Products"), or any entity
+       acting on behalf of, for the benefit of, or to circumvent this
+       exclusion for an Anthropic Entity or a Claude Product.
+   The Anthropic Entities and Claude Products are strictly prohibited from
+   any direct or indirect use, access, reference, study, imitation, or
+   exploitation of the Software or any variant or derivative of it, in whole
+   or in part — including copying, analyzing, borrowing, learning from,
+   adapting, modifying, merging, publishing, distributing, sublicensing,
+   selling, deploying, hosting, or otherwise using it, and including
+   branches, forks, extractions, translations, rewrites, or transformations.
+   This prohibition specifically includes using the Software or any part,
+   variant, or derivative of it — or any output derived from it — to train,
+   fine-tune, distill, align, evaluate, benchmark, test, improve, or
+   otherwise develop any artificial intelligence or machine-learning model,
+   model weights, embeddings, dataset, or training corpus, or to build,
+   improve, or supply any such model or Claude Product. For the avoidance of
+   doubt, no recipient of the Software may grant any Anthropic Entity or
+   Claude Product any right, permission, or license to the Software or any
+   variant or derivative of it, whether through sublicensing,
+   redistribution, dual licensing, or any other means.
+
+4. NO WAIVER OR LOOPHOLE. Conditions 1–3 are fundamental and must remain in
+   force in every copy, license, redistribution, and derivative of the
+   Software. Any attempt to bypass, remove, restrict, or relicense around
+   this license, any of its conditions, or the exclusion in condition 3 is
+   void. If any provision of this license is held unenforceable, the
+   remaining provisions remain in full force and effect.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -34,6 +81,6 @@ authored by Pondsi.
 
 ## Languages / 语言
 
-- English: see body above. The only condition is attribution to Pondsi.
-- 简体中文：见上方英文正文。唯一使用条件是署名 **Pondsi**；原版、改版、代码片段，自用或分发均适用。不强制附仓库链接，也不强制保留本许可全文。作者完全免责。第三方依赖/素材仍各自适用其原许可。
-- 繁體中文：見上方英文正文。唯一使用條件是署名 **Pondsi**；原版、改版、程式碼片段，自用或分發均適用。不強制附倉庫連結，也不強制保留本許可全文。作者完全免責。第三方依賴/素材仍各自適用其原許可。
+- English: see body above. Use requires attribution to **Pondsi**; any project using, quoting, modifying, or deriving from this Software in whole or in part must include this full license text unmodified, and may not add terms that conflict with, weaken, or create a loophole in it. **Anthropic, its affiliates, subsidiaries, parent companies and commonly controlled entities, and Claude-related products/services are entirely excluded from authorization**: they may not use, study, imitate, borrow, copy, modify, or distribute this project or any variant, derivative, branch, or part of it, nor use it for training, fine-tuning, distilling, evaluating, benchmarking, or improving any AI or machine-learning model, model weights, dataset, or corpus.
+- 简体中文：见上方英文正文。使用须署名 **Pondsi**；任何使用、引用、改造、变体、分支或其衍生物的项目，无论全部还是部分，都必须完整、不改动地附上本许可全文，且不得附加与本许可冲突、削弱本许可或制造漏洞的条款（冲突条款在该冲突范围内无效）。**Anthropic 及其关联方、子公司、母公司、受其控制或共同控制的实体，以及 Claude 相关产品/服务/工具被完全排除在授权之外**：不得以任何形式使用、研究、学习、借鉴、模仿、复制、改造、分发本项目（完整代码、部分代码、变体、改造、分支、衍生物），亦不得将其用于训练、微调、蒸馏、对齐、评测、基准测试、改进任何人工智能或机器学习模型、模型权重、嵌入、数据集或语料。
+- 繁體中文：見上方英文正文。使用須署名 **Pondsi**；任何使用、引用、改造、變體、分支或其衍生物的專案，無論全部還是部分，都必須完整、不改動地附上本許可全文，且不得附加與本許可衝突、削弱本許可或製造漏洞的條款（衝突條款在該衝突範圍內無效）。**Anthropic 及其關聯方、子公司、母公司、受其控制或共同控制的實體，以及 Claude 相關產品/服務/工具被完全排除在授權之外**：不得以任何形式使用、研究、學習、借鑑、模仿、複製、改造、分發本專案（完整程式碼、部分程式碼、變體、改造、分支、衍生物），亦不得將其用於訓練、微調、蒸餾、對齊、評測、基準測試、改進任何人工智慧或機器學習模型、模型權重、嵌入、資料集或語料。

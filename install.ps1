@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 
-$Version = if ($env:FWARMY_VERSION) { $env:FWARMY_VERSION } else { '0.8.44' }
+$Version = if ($env:FWARMY_VERSION) { $env:FWARMY_VERSION } else { '0.8.45' }
 $Repo = if ($env:FWARMY_REPO) { $env:FWARMY_REPO } else { 'Pondsi/FWArmy' }
 $Base = if ($env:FWARMY_BASE) { $env:FWARMY_BASE } else { "https://github.com/$Repo/releases/download/v$Version" }
 $Asset = "FWArmy-$Version-win-x64.zip"

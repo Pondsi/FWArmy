@@ -34,8 +34,8 @@ WArmy is local-first, but friends and colleagues are not always on the same netw
 
 | Platform | GitHub installer | Gitee installer |
 | --- | --- | --- |
-| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.44/install.ps1 \| iex` |
-| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.44/install.sh \| sh` |
+| Windows x64 | `irm https://github.com/Pondsi/FWArmy/releases/latest/download/install.ps1 \| iex` | `irm https://gitee.com/pondsi/FWArmy/releases/download/v0.8.45/install.ps1 \| iex` |
+| macOS / Linux | `curl -fsSL https://github.com/Pondsi/FWArmy/releases/latest/download/install.sh \| sh` | `curl -fsSL https://gitee.com/pondsi/FWArmy/releases/download/v0.8.45/install.sh \| sh` |
 
 Portable archives are also published on both sites.
 
@@ -230,7 +230,7 @@ Over the public internet, a 40-round 8 KiB relay/poll exchange against a real pu
 ## Documentation and license
 
 - [说明.md](说明.md): complete Chinese manual.
-- [LICENSE](LICENSE): **Pondsi Attribution License** — commercial use, modification, and distribution are allowed; the only condition is visible attribution to **Pondsi**.
+- [LICENSE](LICENSE): **Pondsi Attribution License (with Anthropic Exclusion)** — commercial use, modification, and distribution are allowed with visible attribution to **Pondsi**. Every project that uses, quotes, modifies, or derives from this Software in whole or in part must include this full license text unmodified, and may not add terms that conflict with, weaken, or create a loophole in it. **Anthropic and its affiliates, and Claude-related products, are excluded from all authorization** — no use, study, imitation, training, fine-tuning, evaluation, or benchmarking of this project or any variant is permitted.
 - [SPONSORS.md](SPONSORS.md): support the project.
 - [GitHub Issues](https://github.com/Pondsi/FWArmy/issues): bug reports and feature requests.
 

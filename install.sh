@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-VERSION="${FWARMY_VERSION:-0.8.44}"
+VERSION="${FWARMY_VERSION:-0.8.45}"
 REPO="${FWARMY_REPO:-Pondsi/FWArmy}"
 BASE="${FWARMY_BASE:-https://github.com/$REPO/releases/download/v$VERSION}"
 
